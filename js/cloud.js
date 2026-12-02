@@ -8,6 +8,9 @@ const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const FILE_NAME = 'lyrics-studio-data.json';
 const PREF_KEY = 'lyricsStudio.cloud';
+const STATE_KEY = 'lyricsStudio.authState';
+const TRY_KEY = 'lyricsStudio.authTry';
+const RETRY_GAP_MS = 120000;
 const DEBOUNCE_MS = 3000;
 const STALE_MS = 60000;
 const POLL_MS = 300000;
@@ -135,8 +138,62 @@ function requestToken(prompt, limit) {
   });
 }
 
-function ensureToken(interactive) {
+function standalone() {
+  return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+}
+
+function redirectUri() {
+  return location.origin + location.pathname.replace(/index\.html$/, '');
+}
+
+function redirectAuth(prompt) {
+  const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const params = new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID,
+    redirect_uri: redirectUri(),
+    response_type: 'token',
+    scope: SCOPE,
+    state: nonce,
+    include_granted_scopes: 'true'
+  });
+  if (prompt) params.set('prompt', prompt);
+  try {
+    localStorage.setItem(STATE_KEY, JSON.stringify({ nonce, prompt }));
+    localStorage.setItem(TRY_KEY, String(Date.now()));
+  } catch (e) {
+    return Promise.reject(new AuthError('storage_blocked'));
+  }
+  location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + params.toString());
+  return new Promise(() => {});
+}
+
+function consumeRedirect() {
+  if (!/[#&](access_token|error)=/.test(location.hash)) return null;
+  const params = new URLSearchParams(location.hash.slice(1));
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(STATE_KEY) || '{}');
+    localStorage.removeItem(STATE_KEY);
+  } catch (e) {
+    saved = {};
+  }
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!saved.nonce || params.get('state') !== saved.nonce) return null;
+  if (params.get('access_token')) {
+    token = params.get('access_token');
+    expiresAt = Date.now() + (Number(params.get('expires_in')) || 3600) * 1000;
+    return { ok: true };
+  }
+  return { ok: false, error: params.get('error') || 'denied' };
+}
+
+function ensureToken(interactive, startup) {
   if (token && Date.now() < expiresAt - 60000) return Promise.resolve();
+  if (standalone()) {
+    if (interactive) return redirectAuth('');
+    if (startup) return redirectAuth('none');
+    return Promise.reject(new AuthError('needs_tap'));
+  }
   const go = () => requestToken(interactive ? '' : 'none', interactive ? 0 : SILENT_LIMIT_MS);
   return gisReady() ? go() : loadGis().then(go);
 }
@@ -278,7 +335,14 @@ async function pass() {
   throw new Error('Another device is syncing right now. Try again in a moment.');
 }
 
-export function sync(interactive = false) {
+const QUIET = ['needs_tap', 'timeout', 'superseded', 'popup_closed', 'interaction_required', 'login_required', 'expired', 'consent_required'];
+
+function reauthText(e) {
+  if (!e || QUIET.includes(e.message)) return '';
+  return 'Sign-in failed (' + e.message + '). Press Reconnect to try again.';
+}
+
+export function sync(interactive = false, startup = false) {
   if (!pref.on || !configured()) return Promise.resolve(false);
   if (running) {
     if (!interactive) {
@@ -291,7 +355,7 @@ export function sync(interactive = false) {
   running = (async () => {
     emit('syncing');
     try {
-      await ensureToken(interactive);
+      await ensureToken(interactive, startup);
       await pass();
       pref.last = Date.now();
       savePref();
@@ -300,7 +364,7 @@ export function sync(interactive = false) {
       emit('idle');
       return true;
     } catch (e) {
-      if (e instanceof AuthError) emit('reauth');
+      if (e instanceof AuthError) emit('reauth', reauthText(e));
       else emit('error', e && e.message ? e.message : 'Sync failed');
       return false;
     } finally {
@@ -350,7 +414,7 @@ export function init(h) {
   });
   window.addEventListener('online', () => sync(false));
   document.addEventListener('pointerdown', () => {
-    if (state === 'reauth' && gesture && !running) {
+    if (state === 'reauth' && gesture && !running && !standalone()) {
       gesture = false;
       sync(false);
     }
@@ -362,7 +426,26 @@ export function init(h) {
     emit('unconfigured');
     return;
   }
+  const back = consumeRedirect();
+  if (back && back.ok) {
+    pref.on = true;
+    savePref();
+  }
   loadGis().catch(() => {});
-  if (pref.on) sync(false);
-  else emit('off');
+  if (!pref.on) {
+    emit('off');
+    return;
+  }
+  if (back && !back.ok) {
+    emit('reauth', reauthText(new AuthError(back.error)));
+    return;
+  }
+  let tried = 0;
+  try {
+    tried = Number(localStorage.getItem(TRY_KEY)) || 0;
+  } catch (e) {
+    tried = 0;
+  }
+  if (!token && standalone() && Date.now() - tried < RETRY_GAP_MS) emit('reauth');
+  else sync(false, true);
 }
