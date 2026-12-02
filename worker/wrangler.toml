@@ -1,0 +1,7 @@
+name = "lyri-auth"
+main = "gdrive-auth.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+GOOGLE_CLIENT_ID = "YOUR_CLIENT_ID.apps.googleusercontent.com"
+ALLOWED_ORIGINS = "https://YOURNAME.github.io"
