@@ -1,4 +1,6 @@
 const KEY = 'lyricsStudio.settings';
+const AT_KEY = 'lyricsStudio.settingsAt';
+export const LOCAL_ONLY = ['cseKey', 'cseCx', 'proxy'];
 
 export const DEFAULTS = {
   theme: 'auto',
@@ -36,11 +38,27 @@ try {
   data = { ...DEFAULTS };
 }
 
+let at = 0;
+try {
+  at = Number(localStorage.getItem(AT_KEY)) || 0;
+} catch (e) {
+  at = 0;
+}
+
 const subscribers = new Set();
 
 function persist() {
   try {
     localStorage.setItem(KEY, JSON.stringify(data));
+  } catch (e) {
+    return;
+  }
+}
+
+function stamp(value) {
+  at = value;
+  try {
+    localStorage.setItem(AT_KEY, String(at));
   } catch (e) {
     return;
   }
@@ -53,12 +71,32 @@ export const settings = {
   set(key, value) {
     data[key] = value;
     persist();
+    if (!LOCAL_ONLY.includes(key)) stamp(Date.now());
     subscribers.forEach(fn => fn(key, value));
   },
   reset() {
     data = { ...DEFAULTS };
     persist();
+    stamp(Date.now());
     subscribers.forEach(fn => fn(null, null));
+  },
+  exportSync() {
+    const out = {};
+    for (const key of Object.keys(DEFAULTS)) {
+      if (!LOCAL_ONLY.includes(key)) out[key] = data[key];
+    }
+    const touched = Object.keys(out).some(key => out[key] !== DEFAULTS[key]);
+    return { at: at || (touched ? 1 : 0), data: out };
+  },
+  applyRemote(remote) {
+    if (!remote || !remote.data || !(remote.at > at)) return false;
+    for (const key of Object.keys(DEFAULTS)) {
+      if (!LOCAL_ONLY.includes(key) && key in remote.data) data[key] = remote.data[key];
+    }
+    persist();
+    stamp(remote.at);
+    subscribers.forEach(fn => fn(null, null));
+    return true;
   },
   on(fn) {
     subscribers.add(fn);

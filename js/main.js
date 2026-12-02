@@ -8,6 +8,7 @@ import * as library from './library.js';
 import { toLrc, safeName, fmtClock } from './lrc.js';
 import { makeZip, readZip, uniqueNames, downloadBlob } from './bulk.js';
 import { initSync } from './sync.js';
+import * as cloud from './cloud.js';
 
 const $ = id => document.getElementById(id);
 
@@ -922,6 +923,19 @@ async function updateApp() {
   location.replace(url.toString());
 }
 
+function renderCloud(info) {
+  const status = $('cloudStatus');
+  status.textContent = info.message;
+  status.classList.toggle('error', info.state === 'error');
+  const linked = info.state !== 'off' && info.state !== 'unconfigured' && info.state !== 'reauth';
+  $('cloudConnect').hidden = linked;
+  $('cloudConnect').disabled = info.state === 'unconfigured';
+  $('cloudConnect').textContent = info.state === 'reauth' ? 'Reconnect' : 'Connect Google Drive';
+  $('cloudNow').hidden = !linked;
+  $('cloudNow').disabled = info.state === 'syncing';
+  $('cloudOff').hidden = info.state === 'off' || info.state === 'unconfigured';
+}
+
 function setReading(on) {
   document.body.classList.toggle('reading', on);
   $('exitReading').hidden = !on;
@@ -1050,6 +1064,22 @@ function init() {
     importLyricsFiles(files);
   });
   $('updateBtn').addEventListener('click', updateApp);
+  $('cloudConnect').addEventListener('click', () => {
+    cloud.connect().then(ok => ok && toast('Google Drive connected'));
+  });
+  $('cloudNow').addEventListener('click', () => {
+    cloud.sync(true).then(ok => ok && toast('Synced'));
+  });
+  $('cloudOff').addEventListener('click', () => {
+    if (confirm('Disconnect Google Drive on this device? Your songs stay here and in Drive.')) cloud.disconnect();
+  });
+  cloud.init({
+    onStatus: renderCloud,
+    onApplied: () => {
+      renderSaved();
+      updateSaveButton();
+    }
+  });
 }
 
 init();

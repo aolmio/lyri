@@ -1,0 +1,60 @@
+const TOMBSTONE_TTL = 180 * 24 * 3600 * 1000;
+
+export function emptyState() {
+  return { v: 1, songs: {}, deleted: {}, settings: { at: 0, data: {} } };
+}
+
+function plain(x) {
+  return !!x && typeof x === 'object' && !Array.isArray(x);
+}
+
+export function stamp(song) {
+  return Number(song && (song.updatedAt || song.savedAt)) || 0;
+}
+
+export function normalize(raw) {
+  if (!plain(raw)) throw new Error('The cloud file is not valid, so nothing was changed');
+  const out = emptyState();
+  if (plain(raw.songs)) {
+    for (const [id, song] of Object.entries(raw.songs)) {
+      if (plain(song) && Array.isArray(song.lines)) out.songs[id] = { ...song, id };
+    }
+  }
+  if (plain(raw.deleted)) {
+    for (const [id, t] of Object.entries(raw.deleted)) {
+      if (Number(t) > 0) out.deleted[id] = Number(t);
+    }
+  }
+  if (plain(raw.settings) && plain(raw.settings.data)) {
+    out.settings = { at: Number(raw.settings.at) || 0, data: raw.settings.data };
+  }
+  return out;
+}
+
+export function mergeStates(a, b, now = Date.now()) {
+  const songs = {};
+  for (const id of new Set([...Object.keys(a.songs), ...Object.keys(b.songs)])) {
+    const x = a.songs[id];
+    const y = b.songs[id];
+    songs[id] = !x ? y : !y ? x : stamp(x) > stamp(y) ? x : y;
+  }
+  const deleted = {};
+  for (const id of new Set([...Object.keys(a.deleted), ...Object.keys(b.deleted)])) {
+    deleted[id] = Math.max(a.deleted[id] || 0, b.deleted[id] || 0);
+  }
+  for (const id of Object.keys(deleted)) {
+    if (songs[id] && stamp(songs[id]) > deleted[id]) delete deleted[id];
+    else delete songs[id];
+  }
+  for (const id of Object.keys(deleted)) {
+    if (now - deleted[id] > TOMBSTONE_TTL) delete deleted[id];
+  }
+  const settings = a.settings.at > b.settings.at ? a.settings : b.settings;
+  return { v: 1, songs, deleted, settings };
+}
+
+export function signature(state) {
+  const songs = Object.keys(state.songs).sort().map(id => id + ':' + stamp(state.songs[id]));
+  const deleted = Object.keys(state.deleted).sort().map(id => id + ':' + state.deleted[id]);
+  return songs.join('\n') + '\u0000' + deleted.join('\n') + '\u0000' + state.settings.at;
+}

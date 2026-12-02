@@ -794,3 +794,6 @@ body.reading .layout { padding-top: 68px; }
 #editLyrics { min-height: 240px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85rem; line-height: 1.5; white-space: pre; overflow: auto; }
 #editNote.error { color: var(--danger); }
 #editDlg .opts footer .primary { background: var(--accent); color: #fff; border-color: transparent; }
+
+.cloud-row { display: flex; flex-wrap: wrap; gap: 8px; }
+#cloudStatus.error { color: var(--danger); }

@@ -314,6 +314,17 @@
     </fieldset>
 
     <fieldset>
+      <legend>Cloud sync</legend>
+      <p id="cloudStatus" class="muted small" role="status"></p>
+      <div class="cloud-row">
+        <button type="button" id="cloudConnect">Connect Google Drive</button>
+        <button type="button" id="cloudNow" hidden>Sync now</button>
+        <button type="button" id="cloudOff" class="danger" hidden>Disconnect</button>
+      </div>
+      <p class="muted small">Saved songs and options are stored in a hidden app folder in your own Google Drive that only this app can open. Search keys and proxy settings are never uploaded. Disconnecting only affects this device.</p>
+    </fieldset>
+
+    <fieldset>
       <legend>App</legend>
       <button type="button" id="updateBtn">Update app to latest version</button>
       <p class="muted small">Clears the saved app files and reloads. Your saved songs and options are kept.</p>
