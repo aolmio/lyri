@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="auto">
+<html lang="en" data-theme="glass">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -16,9 +16,11 @@
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body data-view="list">
+<div class="ambient" aria-hidden="true"><span class="orb a"></span><span class="orb b"></span><span class="orb c"></span></div>
 <header class="top">
   <h1 class="brand"><span class="mark" aria-hidden="true">♪</span>Lyrics Studio</h1>
   <form id="searchForm" class="search" autocomplete="off">
+    <svg class="s-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
     <input id="q" type="search" placeholder="Song, artist, or lyrics page URL" aria-label="Search lyrics" enterkeyhint="search">
     <button id="searchBtn" type="submit" class="primary">Search</button>
     <button id="stopBtn" type="button" class="danger" disabled>Stop</button>
@@ -43,17 +45,19 @@
         <label class="pill"><input type="checkbox" data-key="srcSiamzone">SiamZone</label>
       </div>
       <ul id="resultList" class="list"></ul>
-      <button id="importLrcBtn" type="button" class="import-btn">Import .lrc / .txt / .zip files</button>
+      <div class="add-row">
+        <button id="importLrcBtn" type="button" class="import-btn" title="Import .lrc, .txt or .zip files">Import files</button>
+        <details class="paste">
+          <summary title="Paste plain or .lrc lyrics">Paste lyrics</summary>
+          <form id="pasteForm">
+            <input id="pasteTitle" placeholder="Title">
+            <input id="pasteArtist" placeholder="Artist">
+            <textarea id="pasteText" rows="6" placeholder="Paste lyrics here (plain or .lrc)" required></textarea>
+            <button type="submit" class="primary">Show lyrics</button>
+          </form>
+        </details>
+      </div>
       <input id="lrcFile" type="file" accept=".lrc,.txt,.zip,text/plain,application/zip" multiple hidden>
-      <details class="paste">
-        <summary>Paste lyrics manually (plain or .lrc text)</summary>
-        <form id="pasteForm">
-          <input id="pasteTitle" placeholder="Title">
-          <input id="pasteArtist" placeholder="Artist">
-          <textarea id="pasteText" rows="6" placeholder="Paste lyrics here" required></textarea>
-          <button type="submit" class="primary">Show lyrics</button>
-        </form>
-      </details>
     </section>
 
     <section id="savedPanel" class="panel" hidden>
@@ -206,7 +210,8 @@
       <legend>Lyrics view</legend>
       <label>Theme
         <select data-key="theme">
-          <option value="auto">Match device</option>
+          <option value="glass">Glass (matches device)</option>
+          <option value="auto">Plain (matches device)</option>
           <option value="light">Light</option>
           <option value="dark">Dark</option>
           <option value="black">Black (OLED)</option>

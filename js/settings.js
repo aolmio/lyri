@@ -3,7 +3,7 @@ const AT_KEY = 'lyricsStudio.settingsAt';
 export const LOCAL_ONLY = ['cseKey', 'cseCx', 'proxy'];
 
 export const DEFAULTS = {
-  theme: 'auto',
+  theme: 'glass',
   font: 'system',
   fontSize: 20,
   lineHeight: 1.6,
