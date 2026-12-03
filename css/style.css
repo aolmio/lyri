@@ -781,3 +781,73 @@ body.has-transport .toast { bottom: calc(var(--tp-h, 0px) + 20px); }
   html, body { background: #fff; color: #000; }
   #song { background: none; border: 0; box-shadow: none; }
 }
+
+.opts fieldset { min-width: 0; }
+
+@media (max-width: 860px) {
+  :root[data-theme] .side { background: transparent; border: 0; box-shadow: none; padding: 0; border-radius: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  :root[data-theme] #song { background: transparent; border: 0; box-shadow: none; padding: 2px 2px 28px; border-radius: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .list { gap: 8px; }
+  .item { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; box-shadow: inset 0 1px 0 var(--hl); }
+  .item:hover { background: var(--raise); }
+  .item.active { background: var(--surface); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: inset 3px 0 0 var(--accent), inset 0 1px 0 var(--hl); }
+  .item .open { padding: 13px 4px 13px 16px; }
+  .item .del, .item .edit { width: 36px; min-height: 36px; }
+}
+
+@media (max-width: 560px) {
+  .top { padding: calc(10px + env(safe-area-inset-top, 0px) * 0) 14px 2px; gap: 8px; align-items: center; }
+  .brand { font-size: 0.98rem; gap: 8px; }
+  .mark { width: 26px; height: 26px; border-radius: 9px; font-size: 14px; }
+  .search { padding: 3px 3px 3px 12px; }
+  .search input { min-height: 34px; }
+  .search button { min-height: 34px; padding: 0 16px; }
+  body[data-view="song"]:not(.busy) .search { display: none; }
+
+  .layout { padding-top: 10px; }
+  .panel { gap: 12px; }
+  .tabs button { min-height: 38px; }
+  .saved-tools button.danger { background: transparent; border-color: transparent; box-shadow: none; padding: 0 8px; }
+  .bulk-row button, .import-btn, .paste summary { min-height: 40px; }
+
+  .songbar { gap: 10px 12px; }
+  .songbar h2 { font-size: 1.6rem; }
+  .songbar .meta { flex-basis: calc(100% - 58px); min-width: 0; }
+  .actions { padding: 3px; }
+  .actions button { min-height: 36px; font-size: 0.86rem; }
+
+  .toggles { flex-wrap: nowrap; overflow-x: auto; margin-top: 14px; padding-bottom: 14px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .toggles::-webkit-scrollbar { display: none; }
+  .toggles > * { flex: none; }
+  .toggles select { flex: none; width: auto; min-width: 118px; }
+
+  .lyrics { margin-top: 12px; }
+
+  body.has-transport { padding-bottom: calc(var(--tp-h, 0px) + 28px); }
+  body.has-transport .toast { bottom: calc(var(--tp-h, 0px) + 24px); }
+  .transport { left: 10px; right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); width: auto; border-radius: 28px; border: 1px solid var(--line-strong); padding: 10px 12px; max-height: 66dvh; }
+  .tp-info .tp-find { display: grid; grid-template-columns: 1fr 1fr; overflow: visible; gap: 6px; flex: 1 1 100%; width: 100%; }
+  .tp-find [data-act="find"] { grid-column: 1 / -1; }
+  .tp-find button { min-height: 42px; font-size: 0.86rem; }
+  .tp-btns { gap: 8px; }
+  .tp-btns { gap: 6px; }
+  .tp-btns button { width: 38px; height: 38px; min-height: 38px; }
+  .tp-btns button[data-act="play"] { width: 46px; height: 46px; min-height: 46px; }
+  .tp-bar { grid-template-columns: auto 1fr auto; grid-template-areas: "btns time edit" "seek seek follow"; gap: 6px 10px; }
+  .transport.editing .tp-bar { grid-template-areas: "btns time follow" "seek seek seek"; }
+  .tp-time { font-size: 1.05rem; }
+  .tp-seek { height: 22px; }
+  .sync-end button { flex: 1; min-height: 44px; }
+
+  dialog { width: 100%; max-width: 100%; margin: auto 0 0; border-radius: 28px 28px 0 0; border-bottom: 0; max-height: 92dvh; }
+  dialog[open] { animation: sheet 0.3s cubic-bezier(0.2, 0.9, 0.3, 1); }
+  .opts { max-height: 92dvh; }
+  .opts header { position: relative; padding-top: 24px; }
+  .opts header::before { content: ""; position: absolute; top: 9px; left: 50%; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: var(--line-strong); }
+  .opts footer { padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+  .opts fieldset { margin-left: 12px; margin-right: 12px; }
+  .opts label:has(> select) { flex-direction: column; align-items: stretch; gap: 6px; }
+  .opts label:has(> select) select { width: 100%; min-width: 0; max-width: none; }
+}
+
+@keyframes sheet { from { transform: translateY(48px); opacity: 0; } }
