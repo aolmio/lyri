@@ -52,6 +52,27 @@ const FORM = { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
 
 class QuotaError extends Error {}
 
+const GEMINI_FALLBACKS = ['gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+
+function pause(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(done, ms);
+    function done() {
+      if (signal) signal.removeEventListener('abort', stop);
+      resolve();
+    }
+    function stop() {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    }
+    if (signal) signal.addEventListener('abort', stop, { once: true });
+  });
+}
+
 async function gtx(text, sl, tl, signal, rm) {
   const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + sl + '&tl=' + tl + '&dt=t' + (rm ? '&dt=rm' : '');
   const attempts = [() => request(url, { signal, timeout: 9000, as: 'json', method: 'POST', headers: FORM, body: 'q=' + encodeURIComponent(text) })];
@@ -150,7 +171,7 @@ function geminiReason(e) {
   if (code === '401' || code === '403') return 'The API key was not accepted.';
   if (code === '404') return 'That model was not found. Check the model name in Options.';
   if (code === '429') return 'The free quota is used up for now.';
-  if (code && Number(code) >= 500) return 'The service is busy right now.';
+  if (code && Number(code) >= 500) return 'Google\'s AI servers are overloaded right now, even after retrying and trying backup models.';
   return msg.replace(/\.$/, '') + '.';
 }
 
@@ -179,7 +200,6 @@ async function geminiBlock(texts, sl, tl, opts, signal) {
     'Tone: ' + TONES[tone] + ' ' +
     'The input is a JSON array of lyric lines in order. Return only a JSON array of strings with exactly ' + texts.length + ' items, one translation per input line, in the same order. ' +
     'Never merge, split, skip or add lines. Use the surrounding lines for context, keep names and repeated phrases consistent, and do not add notes or explanations.';
-  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
   const temperature = tone === 'poetic' ? 0.8 : tone === 'literal' ? 0.2 : 0.5;
   const body = JSON.stringify({
     systemInstruction: { parts: [{ text: system }] },
@@ -187,32 +207,39 @@ async function geminiBlock(texts, sl, tl, opts, signal) {
     generationConfig: { temperature, responseMimeType: 'application/json' },
     safetySettings: ['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT'].map(category => ({ category, threshold: 'BLOCK_NONE' }))
   });
-  let lastError = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const res = await request(url, {
-        signal,
-        timeout: 60000,
-        as: 'json',
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': opts.geminiKey },
-        body
-      });
-      const parts = res && res.candidates && res.candidates[0] && res.candidates[0].content && res.candidates[0].content.parts;
-      if (!parts) throw new Error('The model returned no text');
-      const lines = parseLines(parts.map(p => p.text || '').join(''), texts.length);
-      if (lines) {
-        cache.set(key, lines);
-        return lines;
+  const models = [model, ...GEMINI_FALLBACKS.filter(m => m !== model)];
+  let firstError = null;
+  for (const name of models) {
+    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(name) + ':generateContent';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) await pause((opts.retryDelays || [1500, 4000])[attempt - 1], signal);
+      try {
+        const res = await request(url, {
+          signal,
+          timeout: 60000,
+          as: 'json',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': opts.geminiKey },
+          body
+        });
+        const parts = res && res.candidates && res.candidates[0] && res.candidates[0].content && res.candidates[0].content.parts;
+        if (!parts) throw new Error('The model returned no text');
+        const lines = parseLines(parts.map(p => p.text || '').join(''), texts.length);
+        if (lines) {
+          cache.set(key, lines);
+          return lines;
+        }
+        throw new Error('The model returned the wrong number of lines');
+      } catch (e) {
+        if (signal && signal.aborted) throw e;
+        if (!firstError) firstError = e;
+        const code = Number((String(e.message).match(/HTTP (\d+)/) || [])[1]);
+        if (code === 401 || code === 403 || code === 400) throw new Error(geminiReason(firstError));
+        if (code === 404 || code === 429) break;
       }
-      lastError = new Error('The model returned the wrong number of lines');
-    } catch (e) {
-      if (signal && signal.aborted) throw e;
-      lastError = e;
-      if (/HTTP (400|401|403|404|429)/.test(String(e.message))) break;
     }
   }
-  throw new Error(geminiReason(lastError));
+  throw new Error(geminiReason(firstError));
 }
 
 function chunks(lines, indexes, limit) {
