@@ -44,7 +44,9 @@ function pickSong(x, y) {
   const lose = win === x ? y : x;
   if (!plain(lose.tr) || !sameLines(win, lose)) return win;
   const own = plain(win.tr) ? win.tr : {};
-  const tr = { ...lose.tr, ...own };
+  const tr = { ...lose.tr };
+  if (plain(win.trDel)) for (const k of Object.keys(win.trDel)) delete tr[k];
+  Object.assign(tr, own);
   return Object.keys(tr).length === Object.keys(own).length ? win : { ...win, tr };
 }
 

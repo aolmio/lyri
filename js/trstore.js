@@ -12,6 +12,12 @@ function read() {
 
 function write(list) {
   const items = list.slice(-MAX);
+  if (!items.length) {
+    try {
+      localStorage.removeItem(KEY);
+    } catch (e) {}
+    return true;
+  }
   while (items.length) {
     try {
       localStorage.setItem(KEY, JSON.stringify(items));
@@ -63,4 +69,11 @@ export function merge(entries) {
   });
   if (added) write(list);
   return added;
+}
+
+export function remove(lines, slot) {
+  const id = fingerprint(lines);
+  const list = read();
+  const rest = list.filter(e => !(e.id === id && e.slot === slot));
+  if (rest.length !== list.length) write(rest);
 }

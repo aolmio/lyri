@@ -5,19 +5,29 @@ export const TARGETS = {
   en: 'English',
   'zh-CN': '中文 (Chinese)',
   my: 'မြန်မာ (Burmese)',
-  th: 'ไทย (Thai)',
-  ja: '日本語 (Japanese)',
-  ko: '한국어 (Korean)',
-  es: 'Español (Spanish)',
-  fr: 'Français (French)',
-  de: 'Deutsch (German)',
-  id: 'Indonesia (Indonesian)',
-  vi: 'Tiếng Việt (Vietnamese)',
-  hi: 'हिन्दी (Hindi)',
-  ar: 'العربية (Arabic)'
+  th: 'ไทย (Thai)'
 };
 
 export const SOURCE_CODE = { th: 'th', zh: 'zh-CN', ja: 'ja', ko: 'ko', my: 'my', en: 'en' };
+
+export function slotOf(target, service, tone) {
+  return service === 'gemini' ? target + '|ai|' + tone : service === 'mymemory' ? target + '|mm' : target;
+}
+
+export function parseSlot(slot) {
+  const [target, kind, tone] = String(slot).split('|');
+  if (kind === 'ai') return { target, service: 'gemini', tone: TONES[tone] ? tone : 'natural' };
+  if (kind === 'mm') return { target, service: 'mymemory', tone: null };
+  return { target, service: 'auto', tone: null };
+}
+
+export function slotLabel(slot) {
+  const p = parseSlot(slot);
+  const lang = TARGETS[p.target] || p.target;
+  if (p.service === 'gemini') return lang + ' · Gemini · ' + p.tone[0].toUpperCase() + p.tone.slice(1);
+  if (p.service === 'mymemory') return lang + ' · MyMemory';
+  return lang + ' · Google';
+}
 
 export const SERVICES = ['auto', 'google', 'mymemory', 'gemini'];
 
@@ -34,14 +44,7 @@ const LANGUAGE_NAMES = {
   my: 'Burmese',
   th: 'Thai',
   ja: 'Japanese',
-  ko: 'Korean',
-  es: 'Spanish',
-  fr: 'French',
-  de: 'German',
-  id: 'Indonesian',
-  vi: 'Vietnamese',
-  hi: 'Hindi',
-  ar: 'Arabic'
+  ko: 'Korean'
 };
 
 const cache = new Map();
@@ -255,6 +258,7 @@ export async function translateLines(lines, sl, tl, signal, onItem, opts = {}) {
     if (opts.onNotice) opts.onNotice(message);
   };
   if (!indexes.length) return out;
+  if (opts.fresh) cache.clear();
 
   let mode = SERVICES.includes(opts.service) ? opts.service : 'auto';
   if (mode === 'gemini' && !String(opts.geminiKey || '').trim()) {

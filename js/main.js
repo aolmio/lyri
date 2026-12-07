@@ -1,7 +1,7 @@
 import { settings } from './settings.js';
 import { SOURCES, urlItems, manualItem } from './sources.js';
 import { detectLang, lineScript, alreadyTarget, parseLrc, parsePlain, cleanLines } from './lyrics.js';
-import { translateLines, googleRoman, SOURCE_CODE, TARGETS } from './translate.js';
+import { translateLines, googleRoman, SOURCE_CODE, TARGETS, slotOf, parseSlot, slotLabel } from './translate.js';
 import { thaiTone, koreanRoman, quickJapanese, japanese, pinyinChars } from './romanize.js';
 import { isAbort, pool, tick } from './net.js';
 import * as library from './library.js';
@@ -532,8 +532,61 @@ async function runRoman() {
   }
 }
 
-async function runTranslate() {
+function currentSlot() {
+  return slotOf(settings.get('target'), settings.get('trService'), settings.get('trTone'));
+}
+
+function savedSlots(song) {
+  return Object.keys((song && song.tr) || {}).filter(k => Array.isArray(song.tr[k]) && song.tr[k].length);
+}
+
+function renderVersions() {
+  const sel = $('trVersions');
+  const slots = savedSlots(S.song);
+  const has = slots.length > 0;
+  sel.hidden = !has;
+  $('trRedo').hidden = !has;
+  $('trRemove').hidden = !has;
+  if (!has) return;
+  const now = currentSlot();
+  sel.textContent = '';
+  if (!slots.includes(now)) sel.append(new Option('Saved translations (' + slots.length + ')', ''));
+  slots.forEach(k => sel.append(new Option(slotLabel(k), k)));
+  sel.value = slots.includes(now) ? now : '';
+  $('trRemove').disabled = !slots.includes(now);
+}
+
+function useSlot(slot) {
+  const p = parseSlot(slot);
+  settings.set('trService', p.service);
+  if (p.tone) settings.set('trTone', p.tone);
+  settings.set('target', p.target);
+  if (!settings.get('showTr')) settings.set('showTr', true);
+}
+
+function removeVersion() {
+  const song = S.song;
+  const slot = currentSlot();
+  if (!song || !song.tr || !song.tr[slot]) return;
+  const tr = { ...song.tr };
+  delete tr[slot];
+  song.tr = tr;
+  song.trDel = { ...(song.trDel || {}), [slot]: Date.now() };
+  trstore.remove(song.lines.map(l => l.text), slot);
+  if (library.has(song.id)) library.update(song.id, { tr, trDel: song.trDel });
+  const next = savedSlots(song)[0];
+  if (next) useSlot(next);
+  else {
+    settings.set('showTr', false);
+    runTranslate();
+  }
+  renderVersions();
+  toast('Removed ' + slotLabel(slot));
+}
+
+async function runTranslate(fresh = false) {
   cancelTranslate();
+  renderVersions();
   const song = S.song;
   if (!song) {
     refreshBusy();
@@ -556,10 +609,10 @@ async function runTranslate() {
   }
   const service = settings.get('trService');
   const tone = settings.get('trTone');
-  const slot = service === 'gemini' ? target + '|ai|' + tone : service === 'mymemory' ? target + '|mm' : target;
+  const slot = slotOf(target, service, tone);
   const texts = song.lines.map(l => l.text);
-  const own = song.tr && song.tr[slot];
-  const cached = own || trstore.get(texts, slot);
+  const own = !fresh && song.tr && song.tr[slot];
+  const cached = fresh ? null : own || trstore.get(texts, slot);
   if (cached) {
     if (!own) {
       song.tr = { ...(song.tr || {}), [slot]: cached };
@@ -590,6 +643,7 @@ async function runTranslate() {
       geminiKey: settings.get('geminiKey'),
       geminiModel: settings.get('geminiModel'),
       mmEmail: settings.get('mmEmail'),
+      fresh,
       onNotice: m => notices.push(m)
     });
     if (S.trCtl !== ctl || S.song !== song) return;
@@ -597,7 +651,12 @@ async function runTranslate() {
     if (!missing && !notices.length) {
       trstore.put(texts, slot, out);
       song.tr = { ...(song.tr || {}), [slot]: out };
-      if (library.has(song.id)) library.update(song.id, { tr: song.tr });
+      if (song.trDel && slot in song.trDel) {
+        song.trDel = { ...song.trDel };
+        delete song.trDel[slot];
+      }
+      if (library.has(song.id)) library.update(song.id, { tr: song.tr, trDel: song.trDel || {} });
+      renderVersions();
     }
     const message = notices.join(' ') || (missing ? 'Some lines could not be translated.' : '');
     setNote('tr', message, !!message);
@@ -1148,6 +1207,14 @@ function init() {
     $('lrcFile').value = '';
     importLyricsFiles(files);
   });
+  $('trVersions').addEventListener('change', () => {
+    if ($('trVersions').value) useSlot($('trVersions').value);
+  });
+  $('trRedo').addEventListener('click', () => {
+    if (!settings.get('showTr')) settings.set('showTr', true);
+    runTranslate(true);
+  });
+  $('trRemove').addEventListener('click', removeVersion);
   $('updateBtn').addEventListener('click', updateApp);
   $('cloudConnect').addEventListener('click', () => {
     cloud.connect().then(ok => ok && toast('Google Drive connected'));

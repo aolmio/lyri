@@ -1,4 +1,4 @@
-const VERSION = 'lyrics-studio-v8';
+const VERSION = 'lyrics-studio-v9';
 const SHELL = ['./', 'index.html', 'css/style.css', 'manifest.json', 'icon.svg'];
 
 self.addEventListener('install', event => {
