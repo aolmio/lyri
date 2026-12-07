@@ -1,7 +1,7 @@
 import { settings } from './settings.js';
 import { SOURCES, urlItems, manualItem } from './sources.js';
 import { detectLang, lineScript, alreadyTarget, parseLrc, parsePlain, cleanLines } from './lyrics.js';
-import { translateLines, googleRoman, SOURCE_CODE } from './translate.js';
+import { translateLines, googleRoman, SOURCE_CODE, TARGETS } from './translate.js';
 import { thaiTone, koreanRoman, quickJapanese, japanese, pinyinChars } from './romanize.js';
 import { isAbort, pool, tick } from './net.js';
 import * as library from './library.js';
@@ -13,8 +13,13 @@ import * as cloud from './cloud.js';
 
 const $ = id => document.getElementById(id);
 
+document.querySelectorAll('select[data-key="target"]').forEach(sel => {
+  sel.textContent = '';
+  Object.entries(TARGETS).forEach(([code, name]) => sel.append(new Option(name, code)));
+});
+
 const LANG_ATTR = { th: 'th', zh: 'zh-Hans', ja: 'ja', ko: 'ko', my: 'my', en: 'en' };
-const TARGET_ATTR = { en: 'en', 'zh-CN': 'zh-Hans', my: 'my' };
+const targetAttr = code => (code === 'zh-CN' ? 'zh-Hans' : code || 'en');
 const SEARCH_LIMIT_MS = 35000;
 const LOAD_LIMIT_MS = 40000;
 const TRANSLATE_LIMIT_MS = 70000;
@@ -361,7 +366,7 @@ function renderLyrics() {
     r.lang = 'en';
     left.append(o, r);
     const t = make('div', 't');
-    t.lang = TARGET_ATTR[target] || 'en';
+    t.lang = targetAttr(target);
     row.append(left, t);
     box.append(row);
     S.rows[i] = { o, txt, r, t };
@@ -538,7 +543,7 @@ async function runTranslate() {
   S.rows.forEach(r => {
     if (!r) return;
     r.t.textContent = '';
-    r.t.lang = TARGET_ATTR[target] || 'en';
+    r.t.lang = targetAttr(target);
   });
   if (!settings.get('showTr')) {
     refreshBusy();
@@ -861,7 +866,7 @@ async function collectImportEntries(files) {
     if (/\.zip$/i.test(file.name)) {
       zipped = true;
       try {
-        entries.push(...await readZip(await file.arrayBuffer()));
+        entries.push(...(await readZip(await file.arrayBuffer())).map(e => ({ ...e, zip: true })));
       } catch (e) {
         toast(file.name + ': ' + e.message);
       }
@@ -872,84 +877,14 @@ async function collectImportEntries(files) {
   return { entries, zipped };
 }
 
-async function importLyricsFiles(fileList) {
-  const files = Array.from(fileList || []);
-  if (!files.length) return;
-  try {
-    const { entries, zipped } = await collectImportEntries(files);
-    const songs = entries.map(e => songFromText(e.name, e.text)).filter(Boolean);
-    if (!songs.length) {
-      toast('No lyrics found in the selected files');
-      return;
-    }
-    if (songs.length === 1 && !zipped && S.tab === 'search') {
-      const song = songs[0];
-      openItem({
-        source: 'File',
-        title: song.title,
-        artist: song.artist,
-        url: '',
-        load: async () => ({ lines: song.lines, title: song.title, artist: song.artist })
-      });
-      return;
-    }
-    if (!library.saveMany(songs)) {
-      setNote('save', 'Could not save: browser storage is full or disabled.', true);
-      return;
-    }
-    const skipped = entries.length - songs.length;
-    showTab('saved');
-    renderSaved();
-    updateSaveButton();
-    toast('Imported ' + songs.length + (songs.length === 1 ? ' song' : ' songs') + (skipped ? ', skipped ' + skipped : ''));
-  } catch (e) {
-    toast('Could not read the selected files');
-  }
-}
-
-function exportSaved() {
-  const items = savedItems();
-  if (!items.length) {
-    toast('Nothing to export');
-    return;
-  }
-  const names = uniqueNames(items.map(r => safeName(r) + '.lrc'));
-  if (items.length === 1) {
-    downloadBlob(new Blob([toLrc(items[0])], { type: 'text/plain;charset=utf-8' }), names[0]);
-    toast('Exported 1 song');
-    return;
-  }
-  const zip = makeZip(items.map((r, i) => ({ name: names[i], data: toLrc(r) })));
-  downloadBlob(zip, 'lyrics-' + new Date().toISOString().slice(0, 10) + '.zip');
-  toast('Exported ' + items.length + ' songs');
-}
-
-function backupAll() {
-  const songs = library.list();
-  const cache = trstore.all();
-  if (!songs.length && !cache.length) {
-    toast('Nothing to back up yet');
-    return;
-  }
-  const data = { app: 'lyrics-studio', version: 1, exportedAt: new Date().toISOString(), songs, cache };
-  downloadBlob(new Blob([JSON.stringify(data)], { type: 'application/json' }), 'lyrics-backup-' + new Date().toISOString().slice(0, 10) + '.json');
-  const count = songs.reduce((n, r) => n + Object.keys(r.tr || {}).length, 0) + cache.length;
-  toast('Backed up ' + songs.length + (songs.length === 1 ? ' song' : ' songs') + ' and ' + count + (count === 1 ? ' translation' : ' translations'));
-}
-
-async function restoreBackup(file) {
-  if (!file) return;
+function applyBackup(text) {
   let data;
   try {
-    data = JSON.parse(await file.text());
+    data = JSON.parse(text);
   } catch (e) {
-    toast('Could not read that file');
-    return;
+    return null;
   }
-  if (!data || data.app !== 'lyrics-studio' || !Array.isArray(data.songs)) {
-    toast('This is not a Lyrics Studio backup');
-    return;
-  }
+  if (!data || data.app !== 'lyrics-studio' || !Array.isArray(data.songs)) return null;
   const have = new Map(library.list().map(r => [r.id, r]));
   const add = [];
   let filled = 0;
@@ -967,19 +902,81 @@ async function restoreBackup(file) {
       filled++;
     }
   });
-  if (add.length && !library.saveMany(add)) {
-    setNote('save', 'Could not restore: browser storage is full or disabled.', true);
+  if (add.length && !library.saveMany(add)) return { failed: true, add: 0, filled, cached: 0 };
+  const cached = trstore.merge(data.cache);
+  return { failed: false, add: add.length, filled, cached };
+}
+
+async function importLyricsFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  try {
+    const { entries, zipped } = await collectImportEntries(files);
+    const backups = entries.filter(e => /\.json$/i.test(e.name));
+    let restored = null;
+    for (const b of backups) {
+      const r = applyBackup(b.text);
+      if (!r) continue;
+      if (r.failed) {
+        setNote('save', 'Could not save: browser storage is full or disabled.', true);
+        return;
+      }
+      restored = restored
+        ? { add: restored.add + r.add, filled: restored.filled + r.filled, cached: restored.cached + r.cached }
+        : r;
+    }
+    const lyricEntries = entries.filter(e => !/\.json$/i.test(e.name) && !(restored && e.zip));
+    const songs = lyricEntries.map(e => songFromText(e.name, e.text)).filter(Boolean);
+    if (!songs.length && !restored) {
+      toast('No lyrics found in the selected files');
+      return;
+    }
+    if (songs.length === 1 && !zipped && !restored && S.tab === 'search') {
+      const song = songs[0];
+      openItem({
+        source: 'File',
+        title: song.title,
+        artist: song.artist,
+        url: '',
+        load: async () => ({ lines: song.lines, title: song.title, artist: song.artist })
+      });
+      return;
+    }
+    if (songs.length && !library.saveMany(songs)) {
+      setNote('save', 'Could not save: browser storage is full or disabled.', true);
+      return;
+    }
+    if (S.song && library.has(S.song.id)) {
+      const rec = library.get(S.song.id);
+      if (rec && rec.tr) S.song.tr = rec.tr;
+    }
+    showTab('saved');
+    renderSaved();
+    updateSaveButton();
+    if (restored && S.song) runTranslate();
+    const total = songs.length + (restored ? restored.add : 0);
+    const parts = [];
+    if (total) parts.push(total + (total === 1 ? ' song' : ' songs'));
+    if (restored && (restored.filled || restored.cached)) parts.push('translations restored');
+    const skipped = lyricEntries.length - songs.length;
+    toast('Imported ' + (parts.join(', ') || 'nothing new') + (skipped ? ', skipped ' + skipped : ''));
+  } catch (e) {
+    toast('Could not read the selected files');
+  }
+}
+
+function exportSaved() {
+  const items = savedItems();
+  if (!items.length) {
+    toast('Nothing to export');
     return;
   }
-  const cached = trstore.merge(data.cache);
-  if (S.song && library.has(S.song.id)) {
-    const rec = library.get(S.song.id);
-    if (rec && rec.tr) S.song.tr = rec.tr;
-  }
-  renderSaved();
-  updateSaveButton();
-  if (S.song) runTranslate();
-  toast('Restored ' + add.length + ' new, ' + filled + ' updated, ' + cached + ' extra translations');
+  const names = uniqueNames(items.map(r => safeName(r) + '.lrc'));
+  const backup = { app: 'lyrics-studio', version: 1, exportedAt: new Date().toISOString(), songs: library.list(), cache: trstore.all() };
+  const files = items.map((r, i) => ({ name: names[i], data: toLrc(r) }));
+  files.push({ name: 'lyrics-studio-backup.json', data: JSON.stringify(backup) });
+  downloadBlob(makeZip(files), 'lyrics-' + new Date().toISOString().slice(0, 10) + '.zip');
+  toast('Exported ' + items.length + (items.length === 1 ? ' song' : ' songs') + ' with translations');
 }
 
 async function updateApp() {
@@ -1146,13 +1143,6 @@ function init() {
   $('importLrcBtn').addEventListener('click', () => $('lrcFile').click());
   $('bulkImportBtn').addEventListener('click', () => $('lrcFile').click());
   $('bulkExportBtn').addEventListener('click', exportSaved);
-  $('backupBtn').addEventListener('click', backupAll);
-  $('restoreBtn').addEventListener('click', () => $('backupFile').click());
-  $('backupFile').addEventListener('change', () => {
-    const file = ($('backupFile').files || [])[0];
-    $('backupFile').value = '';
-    restoreBackup(file);
-  });
   $('lrcFile').addEventListener('change', () => {
     const files = Array.from($('lrcFile').files || []);
     $('lrcFile').value = '';

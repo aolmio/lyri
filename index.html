@@ -46,7 +46,7 @@
       </div>
       <ul id="resultList" class="list"></ul>
       <div class="add-row">
-        <button id="importLrcBtn" type="button" class="import-btn" title="Import .lrc, .txt or .zip files">Import files</button>
+        <button id="importLrcBtn" type="button" class="import-btn" title="Import .lrc, .txt or .zip files, or restore an exported .zip">Import files</button>
         <details class="paste">
           <summary title="Paste plain or .lrc lyrics">Paste lyrics</summary>
           <form id="pasteForm">
@@ -57,7 +57,7 @@
           </form>
         </details>
       </div>
-      <input id="lrcFile" type="file" accept=".lrc,.txt,.zip,text/plain,application/zip" multiple hidden>
+      <input id="lrcFile" type="file" accept=".lrc,.txt,.zip,.json,text/plain,application/zip,application/json" multiple hidden>
     </section>
 
     <section id="savedPanel" class="panel" hidden>
@@ -66,13 +66,8 @@
         <button id="clearSaved" type="button" class="danger" hidden>Clear all</button>
       </div>
       <div class="bulk-row">
-        <button id="bulkImportBtn" type="button">Import files</button>
-        <button id="bulkExportBtn" type="button" disabled>Export .zip</button>
-      </div>
-      <div class="bulk-row">
-        <button id="backupBtn" type="button">Back up with translations</button>
-        <button id="restoreBtn" type="button">Restore backup</button>
-        <input id="backupFile" type="file" accept=".json,application/json" hidden>
+        <button id="bulkImportBtn" type="button" title="Import .lrc, .txt or .zip files, or restore an exported .zip with its translations">Import</button>
+        <button id="bulkExportBtn" type="button" disabled title="Download all saved songs as .lrc files plus a backup of their translations">Export</button>
       </div>
       <ul id="savedList" class="list"></ul>
     </section>
@@ -102,11 +97,7 @@
         <label class="pill"><input type="checkbox" data-key="showOrig">Original</label>
         <label class="pill"><input type="checkbox" data-key="showRom">Romanization</label>
         <label class="pill"><input type="checkbox" data-key="showTr">Translation</label>
-        <select data-key="target" aria-label="Translate to">
-          <option value="en">English</option>
-          <option value="zh-CN">中文 (Chinese)</option>
-          <option value="my">မြန်မာ (Burmese)</option>
-        </select>
+        <select data-key="target" aria-label="Translate to"></select>
         <select data-key="trTone" data-svc="gemini" hidden aria-label="Translation tone">
           <option value="natural">Natural</option>
           <option value="poetic">Poetic</option>
@@ -294,11 +285,7 @@
       </label>
       <p class="muted" data-svc="gemini" hidden>Tone only applies to Gemini. The key stays on this device and is not synced. Free-tier requests may be used by Google to improve its products.</p>
       <label>Translate to
-        <select data-key="target">
-          <option value="en">English</option>
-          <option value="zh-CN">中文 (Chinese)</option>
-          <option value="my">မြန်မာ (Burmese)</option>
-        </select>
+        <select data-key="target"></select>
       </label>
       <label>Song language
         <select data-key="langOverride">

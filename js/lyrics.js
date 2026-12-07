@@ -122,5 +122,8 @@ export function alreadyTarget(text, target) {
   if (target === 'en') return hasLatin && !hasThai && !hasKana && !hasHangul && !hasHan && !hasBurmese;
   if (target === 'zh-CN') return hasHan && !hasKana && !hasHangul && !hasThai && !hasBurmese && !hasLatin;
   if (target === 'my') return hasBurmese && !hasThai && !hasKana && !hasHangul && !hasHan;
+  if (target === 'th') return hasThai && !hasKana && !hasHangul && !hasHan && !hasBurmese;
+  if (target === 'ja') return hasKana && !hasThai && !hasHangul && !hasBurmese;
+  if (target === 'ko') return hasHangul && !hasThai && !hasKana && !hasHan && !hasBurmese;
   return false;
 }

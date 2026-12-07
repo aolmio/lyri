@@ -116,7 +116,7 @@ export async function readZip(buffer) {
     const name = dec.decode(bytes.subarray(p + 46, p + 46 + nameLen));
     p += 46 + nameLen + extraLen + commentLen;
     if (name.endsWith('/') || /(^|\/)(__MACOSX|\.)/.test(name)) continue;
-    if (!/\.(lrc|txt)$/i.test(name)) continue;
+    if (!/\.(lrc|txt|json)$/i.test(name)) continue;
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
     const raw = bytes.subarray(start, start + csize);
     let data;

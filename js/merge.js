@@ -31,12 +31,29 @@ export function normalize(raw) {
   return out;
 }
 
+function sameLines(a, b) {
+  if (a.lines.length !== b.lines.length) return false;
+  for (let i = 0; i < a.lines.length; i++) {
+    if ((a.lines[i] && a.lines[i].text) !== (b.lines[i] && b.lines[i].text)) return false;
+  }
+  return true;
+}
+
+function pickSong(x, y) {
+  const win = stamp(x) > stamp(y) ? x : y;
+  const lose = win === x ? y : x;
+  if (!plain(lose.tr) || !sameLines(win, lose)) return win;
+  const own = plain(win.tr) ? win.tr : {};
+  const tr = { ...lose.tr, ...own };
+  return Object.keys(tr).length === Object.keys(own).length ? win : { ...win, tr };
+}
+
 export function mergeStates(a, b, now = Date.now()) {
   const songs = {};
   for (const id of new Set([...Object.keys(a.songs), ...Object.keys(b.songs)])) {
     const x = a.songs[id];
     const y = b.songs[id];
-    songs[id] = !x ? y : !y ? x : stamp(x) > stamp(y) ? x : y;
+    songs[id] = !x ? y : !y ? x : pickSong(x, y);
   }
   const deleted = {};
   for (const id of new Set([...Object.keys(a.deleted), ...Object.keys(b.deleted)])) {
@@ -54,7 +71,7 @@ export function mergeStates(a, b, now = Date.now()) {
 }
 
 export function signature(state) {
-  const songs = Object.keys(state.songs).sort().map(id => id + ':' + stamp(state.songs[id]));
+  const songs = Object.keys(state.songs).sort().map(id => id + ':' + stamp(state.songs[id]) + ':' + Object.keys(state.songs[id].tr || {}).sort().join(','));
   const deleted = Object.keys(state.deleted).sort().map(id => id + ':' + state.deleted[id]);
   return songs.join('\n') + '\u0000' + deleted.join('\n') + '\u0000' + state.settings.at;
 }

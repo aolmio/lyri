@@ -4,7 +4,17 @@ import { alreadyTarget } from './lyrics.js';
 export const TARGETS = {
   en: 'English',
   'zh-CN': '中文 (Chinese)',
-  my: 'မြန်မာ (Burmese)'
+  my: 'မြန်မာ (Burmese)',
+  th: 'ไทย (Thai)',
+  ja: '日本語 (Japanese)',
+  ko: '한국어 (Korean)',
+  es: 'Español (Spanish)',
+  fr: 'Français (French)',
+  de: 'Deutsch (German)',
+  id: 'Indonesia (Indonesian)',
+  vi: 'Tiếng Việt (Vietnamese)',
+  hi: 'हिन्दी (Hindi)',
+  ar: 'العربية (Arabic)'
 };
 
 export const SOURCE_CODE = { th: 'th', zh: 'zh-CN', ja: 'ja', ko: 'ko', my: 'my', en: 'en' };
@@ -24,7 +34,14 @@ const LANGUAGE_NAMES = {
   my: 'Burmese',
   th: 'Thai',
   ja: 'Japanese',
-  ko: 'Korean'
+  ko: 'Korean',
+  es: 'Spanish',
+  fr: 'French',
+  de: 'German',
+  id: 'Indonesian',
+  vi: 'Vietnamese',
+  hi: 'Hindi',
+  ar: 'Arabic'
 };
 
 const cache = new Map();
