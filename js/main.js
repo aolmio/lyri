@@ -5,6 +5,7 @@ import { translateLines, googleRoman, SOURCE_CODE } from './translate.js';
 import { thaiTone, koreanRoman, quickJapanese, japanese, pinyinChars } from './romanize.js';
 import { isAbort, pool, tick } from './net.js';
 import * as library from './library.js';
+import * as trstore from './trstore.js';
 import { toLrc, safeName, fmtClock } from './lrc.js';
 import { makeZip, readZip, uniqueNames, downloadBlob } from './bulk.js';
 import { initSync } from './sync.js';
@@ -551,8 +552,14 @@ async function runTranslate() {
   const service = settings.get('trService');
   const tone = settings.get('trTone');
   const slot = service === 'gemini' ? target + '|ai|' + tone : service === 'mymemory' ? target + '|mm' : target;
-  const cached = song.tr && song.tr[slot];
+  const texts = song.lines.map(l => l.text);
+  const own = song.tr && song.tr[slot];
+  const cached = own || trstore.get(texts, slot);
   if (cached) {
+    if (!own) {
+      song.tr = { ...(song.tr || {}), [slot]: cached };
+      if (library.has(song.id)) library.update(song.id, { tr: song.tr });
+    }
     cached.forEach((value, i) => {
       if (S.rows[i]) S.rows[i].t.textContent = value;
     });
@@ -568,7 +575,6 @@ async function runTranslate() {
   }, TRANSLATE_LIMIT_MS);
   refreshBusy();
   setNote('tr', 'Translating…');
-  const texts = song.lines.map(l => l.text);
   const notices = [];
   try {
     const out = await translateLines(texts, sl, target, ctl.signal, (i, value) => {
@@ -584,6 +590,7 @@ async function runTranslate() {
     if (S.trCtl !== ctl || S.song !== song) return;
     const missing = out.some((v, i) => texts[i] && !v && !alreadyTarget(texts[i], target));
     if (!missing && !notices.length) {
+      trstore.put(texts, slot, out);
       song.tr = { ...(song.tr || {}), [slot]: out };
       if (library.has(song.id)) library.update(song.id, { tr: song.tr });
     }
@@ -917,6 +924,64 @@ function exportSaved() {
   toast('Exported ' + items.length + ' songs');
 }
 
+function backupAll() {
+  const songs = library.list();
+  const cache = trstore.all();
+  if (!songs.length && !cache.length) {
+    toast('Nothing to back up yet');
+    return;
+  }
+  const data = { app: 'lyrics-studio', version: 1, exportedAt: new Date().toISOString(), songs, cache };
+  downloadBlob(new Blob([JSON.stringify(data)], { type: 'application/json' }), 'lyrics-backup-' + new Date().toISOString().slice(0, 10) + '.json');
+  const count = songs.reduce((n, r) => n + Object.keys(r.tr || {}).length, 0) + cache.length;
+  toast('Backed up ' + songs.length + (songs.length === 1 ? ' song' : ' songs') + ' and ' + count + (count === 1 ? ' translation' : ' translations'));
+}
+
+async function restoreBackup(file) {
+  if (!file) return;
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch (e) {
+    toast('Could not read that file');
+    return;
+  }
+  if (!data || data.app !== 'lyrics-studio' || !Array.isArray(data.songs)) {
+    toast('This is not a Lyrics Studio backup');
+    return;
+  }
+  const have = new Map(library.list().map(r => [r.id, r]));
+  const add = [];
+  let filled = 0;
+  data.songs.forEach(r => {
+    if (!r || !r.id || !Array.isArray(r.lines)) return;
+    const cur = have.get(r.id);
+    if (!cur) {
+      add.push(r);
+      return;
+    }
+    if (!r.tr || cur.lines.length !== r.lines.length) return;
+    const merged = { ...r.tr, ...(cur.tr || {}) };
+    if (Object.keys(merged).length > Object.keys(cur.tr || {}).length) {
+      library.update(cur.id, { tr: merged });
+      filled++;
+    }
+  });
+  if (add.length && !library.saveMany(add)) {
+    setNote('save', 'Could not restore: browser storage is full or disabled.', true);
+    return;
+  }
+  const cached = trstore.merge(data.cache);
+  if (S.song && library.has(S.song.id)) {
+    const rec = library.get(S.song.id);
+    if (rec && rec.tr) S.song.tr = rec.tr;
+  }
+  renderSaved();
+  updateSaveButton();
+  if (S.song) runTranslate();
+  toast('Restored ' + add.length + ' new, ' + filled + ' updated, ' + cached + ' extra translations');
+}
+
 async function updateApp() {
   const btn = $('updateBtn');
   btn.disabled = true;
@@ -1081,6 +1146,13 @@ function init() {
   $('importLrcBtn').addEventListener('click', () => $('lrcFile').click());
   $('bulkImportBtn').addEventListener('click', () => $('lrcFile').click());
   $('bulkExportBtn').addEventListener('click', exportSaved);
+  $('backupBtn').addEventListener('click', backupAll);
+  $('restoreBtn').addEventListener('click', () => $('backupFile').click());
+  $('backupFile').addEventListener('change', () => {
+    const file = ($('backupFile').files || [])[0];
+    $('backupFile').value = '';
+    restoreBackup(file);
+  });
   $('lrcFile').addEventListener('change', () => {
     const files = Array.from($('lrcFile').files || []);
     $('lrcFile').value = '';
