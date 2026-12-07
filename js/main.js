@@ -409,6 +409,10 @@ function applyView() {
 }
 
 function syncControls() {
+  const svc = settings.get('trService');
+  document.querySelectorAll('[data-svc]').forEach(el => {
+    el.hidden = !el.dataset.svc.split(' ').includes(svc);
+  });
   document.querySelectorAll('[data-key]').forEach(el => {
     const v = settings.get(el.dataset.key);
     if (el.type === 'checkbox') el.checked = !!v;
@@ -544,7 +548,10 @@ async function runTranslate() {
     refreshBusy();
     return;
   }
-  const cached = song.tr && song.tr[target];
+  const service = settings.get('trService');
+  const tone = settings.get('trTone');
+  const slot = service === 'gemini' ? target + '|ai|' + tone : service === 'mymemory' ? target + '|mm' : target;
+  const cached = song.tr && song.tr[slot];
   if (cached) {
     cached.forEach((value, i) => {
       if (S.rows[i]) S.rows[i].t.textContent = value;
@@ -562,17 +569,26 @@ async function runTranslate() {
   refreshBusy();
   setNote('tr', 'Translating…');
   const texts = song.lines.map(l => l.text);
+  const notices = [];
   try {
     const out = await translateLines(texts, sl, target, ctl.signal, (i, value) => {
       if (!ctl.signal.aborted && S.song === song && S.rows[i]) S.rows[i].t.textContent = value;
+    }, {
+      service,
+      tone,
+      geminiKey: settings.get('geminiKey'),
+      geminiModel: settings.get('geminiModel'),
+      mmEmail: settings.get('mmEmail'),
+      onNotice: m => notices.push(m)
     });
     if (S.trCtl !== ctl || S.song !== song) return;
     const missing = out.some((v, i) => texts[i] && !v && !alreadyTarget(texts[i], target));
-    if (!missing) {
-      song.tr = { ...(song.tr || {}), [target]: out };
+    if (!missing && !notices.length) {
+      song.tr = { ...(song.tr || {}), [slot]: out };
       if (library.has(song.id)) library.update(song.id, { tr: song.tr });
     }
-    setNote('tr', missing ? 'Some lines could not be translated.' : '', missing);
+    const message = notices.join(' ') || (missing ? 'Some lines could not be translated.' : '');
+    setNote('tr', message, !!message);
   } catch (e) {
     if (S.trCtl !== ctl) return;
     if (timedOut) setNote('tr', 'Translation timed out. Lines shown so far are partial.', true);
@@ -957,7 +973,14 @@ function onSettingChange(key) {
     }
     return;
   }
-  if (key === 'target' || key === 'showTr') runTranslate();
+  if (key === 'target' || key === 'showTr' || key === 'trService' || key === 'trTone') runTranslate();
+  if (key === 'geminiKey' || key === 'geminiModel' || key === 'mmEmail') {
+    clearTimeout(S.trDebounce);
+    S.trDebounce = setTimeout(() => {
+      const svc = settings.get('trService');
+      if ((key === 'mmEmail' && svc === 'mymemory') || (key !== 'mmEmail' && svc === 'gemini')) runTranslate();
+    }, 900);
+  }
   if (key === 'showRom' || key === 'thaiMode') runRoman();
   if (key === 'langOverride' && S.song) {
     S.lang = effectiveLang();

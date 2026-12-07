@@ -102,6 +102,12 @@
           <option value="zh-CN">中文 (Chinese)</option>
           <option value="my">မြန်မာ (Burmese)</option>
         </select>
+        <select data-key="trTone" data-svc="gemini" hidden aria-label="Translation tone">
+          <option value="natural">Natural</option>
+          <option value="poetic">Poetic</option>
+          <option value="casual">Casual</option>
+          <option value="literal">Literal</option>
+        </select>
       </div>
       <p id="status" class="status" role="status"></p>
       <div id="lyrics" class="lyrics"></div>
@@ -256,6 +262,32 @@
 
     <fieldset>
       <legend>Language</legend>
+      <label>Translation service
+        <select data-key="trService">
+          <option value="auto">Automatic (Google, then MyMemory)</option>
+          <option value="google">Google Translate</option>
+          <option value="mymemory">MyMemory</option>
+          <option value="gemini">Gemini AI (best for songs)</option>
+        </select>
+      </label>
+      <label data-svc="gemini" hidden>Translation tone
+        <select data-key="trTone">
+          <option value="natural">Natural</option>
+          <option value="poetic">Poetic</option>
+          <option value="casual">Casual</option>
+          <option value="literal">Literal</option>
+        </select>
+      </label>
+      <label data-svc="gemini" hidden>Gemini API key
+        <input type="password" data-key="geminiKey" autocomplete="off" spellcheck="false" placeholder="Free key from aistudio.google.com/apikey">
+      </label>
+      <label data-svc="gemini" hidden>Gemini model
+        <input type="text" data-key="geminiModel" autocomplete="off" spellcheck="false" placeholder="gemini-flash-latest">
+      </label>
+      <label data-svc="mymemory auto" hidden>MyMemory email (optional)
+        <input type="email" data-key="mmEmail" autocomplete="email" spellcheck="false" placeholder="Raises the daily limit">
+      </label>
+      <p class="muted" data-svc="gemini" hidden>Tone only applies to Gemini. The key stays on this device and is not synced. Free-tier requests may be used by Google to improve its products.</p>
       <label>Translate to
         <select data-key="target">
           <option value="en">English</option>

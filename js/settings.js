@@ -1,6 +1,6 @@
 const KEY = 'lyricsStudio.settings';
 const AT_KEY = 'lyricsStudio.settingsAt';
-export const LOCAL_ONLY = ['cseKey', 'cseCx', 'proxy'];
+export const LOCAL_ONLY = ['cseKey', 'cseCx', 'proxy', 'geminiKey', 'mmEmail'];
 
 export const DEFAULTS = {
   theme: 'glass',
@@ -20,6 +20,11 @@ export const DEFAULTS = {
   tapLag: 0.2,
   readingHidesChrome: true,
   target: 'en',
+  trService: 'auto',
+  trTone: 'natural',
+  geminiKey: '',
+  geminiModel: 'gemini-flash-latest',
+  mmEmail: '',
   langOverride: 'auto',
   thaiMode: 'tone',
   cseKey: '',

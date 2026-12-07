@@ -1,4 +1,4 @@
-import { request, pool } from './net.js';
+import { request, pool, isAbort } from './net.js';
 import { alreadyTarget } from './lyrics.js';
 
 export const TARGETS = {
@@ -9,8 +9,28 @@ export const TARGETS = {
 
 export const SOURCE_CODE = { th: 'th', zh: 'zh-CN', ja: 'ja', ko: 'ko', my: 'my', en: 'en' };
 
+export const SERVICES = ['auto', 'google', 'mymemory', 'gemini'];
+
+export const TONES = {
+  natural: 'Natural and idiomatic, the way a native speaker would phrase it. Keep the meaning and the emotion, and smooth out awkward word-for-word phrasing.',
+  poetic: 'Poetic and lyrical. Keep the imagery, metaphors and mood. Favour rhythm and flow where it does not change the meaning.',
+  casual: 'Casual and conversational, like everyday speech. Simple words and relaxed phrasing.',
+  literal: 'Faithful and close to the original wording, line by line. Prefer accuracy over style.'
+};
+
+const LANGUAGE_NAMES = {
+  en: 'English',
+  'zh-CN': 'Simplified Chinese',
+  my: 'Burmese',
+  th: 'Thai',
+  ja: 'Japanese',
+  ko: 'Korean'
+};
+
 const cache = new Map();
 const FORM = { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' };
+
+class QuotaError extends Error {}
 
 async function gtx(text, sl, tl, signal, rm) {
   const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + sl + '&tl=' + tl + '&dt=t' + (rm ? '&dt=rm' : '');
@@ -27,14 +47,34 @@ async function gtx(text, sl, tl, signal, rm) {
   return null;
 }
 
-async function myMemory(text, sl, tl, signal) {
-  if (!sl || sl === 'auto' || text.length > 480) return '';
+function decodeEntities(text) {
+  return text
+    .replace(/&#(\d+);/g, (m, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (m, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+async function myMemory(text, sl, tl, signal, email) {
+  if (text.length > 480) return '';
+  const pair = (sl && sl !== 'auto' ? sl : 'Autodetect') + '|' + tl;
+  const url =
+    'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text) +
+    '&langpair=' + encodeURIComponent(pair) +
+    (email ? '&de=' + encodeURIComponent(email) : '');
   try {
-    const url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text) + '&langpair=' + sl + '|' + tl;
     const res = await request(url, { signal, timeout: 8000, as: 'json' });
-    return (res && res.responseData && res.responseData.translatedText) || '';
+    const status = Number((res && res.responseStatus) || 200);
+    const out = String((res && res.responseData && res.responseData.translatedText) || '');
+    if (status === 429 || /MYMEMORY WARNING/i.test(out)) {
+      throw new QuotaError('MyMemory daily limit reached. Add your email in Options to raise it, or try again tomorrow.');
+    }
+    if (status !== 200) return '';
+    return decodeEntities(out);
   } catch (e) {
-    if (signal && signal.aborted) throw e;
+    if (e instanceof QuotaError || (signal && signal.aborted)) throw e;
     return '';
   }
 }
@@ -55,13 +95,15 @@ export async function googleRoman(text, signal, sl = 'auto') {
   return rom;
 }
 
-async function translateOne(text, sl, tl, signal) {
-  const key = sl + '|' + tl + '|' + text;
+async function translateOne(text, sl, tl, signal, mode, email) {
+  const key = mode + '|' + sl + '|' + tl + '|' + text;
   if (cache.has(key)) return cache.get(key);
   let out = '';
-  const data = await gtx(text, sl === 'auto' ? 'auto' : sl, tl, signal, false);
-  if (data) out = joinSegments(data).trim();
-  if (!out) out = (await myMemory(text, sl, tl, signal)).trim();
+  if (mode !== 'mymemory') {
+    const data = await gtx(text, sl === 'auto' ? 'auto' : sl, tl, signal, false);
+    if (data) out = joinSegments(data).trim();
+  }
+  if (!out && mode !== 'google') out = (await myMemory(text, sl, tl, signal, email)).trim();
   if (out) cache.set(key, out);
   return out;
 }
@@ -79,6 +121,78 @@ async function translateBlock(texts, sl, tl, signal) {
     return parts;
   }
   return null;
+}
+
+function geminiReason(e) {
+  const msg = String((e && e.message) || e);
+  const code = (msg.match(/HTTP (\d+)/) || [])[1];
+  if (code === '400') return 'The request was rejected. Check your API key and model name.';
+  if (code === '401' || code === '403') return 'The API key was not accepted.';
+  if (code === '404') return 'That model was not found. Check the model name in Options.';
+  if (code === '429') return 'The free quota is used up for now.';
+  if (code && Number(code) >= 500) return 'The service is busy right now.';
+  return msg.replace(/\.$/, '') + '.';
+}
+
+function parseLines(text, expected) {
+  let body = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  let data;
+  try {
+    data = JSON.parse(body);
+  } catch (e) {
+    return null;
+  }
+  if (data && !Array.isArray(data) && Array.isArray(data.lines)) data = data.lines;
+  if (!Array.isArray(data) || data.length !== expected) return null;
+  const out = data.map(v => (typeof v === 'string' ? v.trim() : ''));
+  return out.every(Boolean) ? out : null;
+}
+
+async function geminiBlock(texts, sl, tl, opts, signal) {
+  const tone = TONES[opts.tone] ? opts.tone : 'natural';
+  const model = String(opts.geminiModel || 'gemini-flash-latest').trim();
+  const key = ['gem', model, tone, sl, tl, texts.join('\n')].join('|');
+  if (cache.has(key)) return cache.get(key);
+  const from = sl && sl !== 'auto' ? LANGUAGE_NAMES[sl] || sl : 'the original language (detect it)';
+  const system =
+    'You are a professional song lyric translator. Translate the lyrics from ' + from + ' into ' + (LANGUAGE_NAMES[tl] || tl) + '. ' +
+    'Tone: ' + TONES[tone] + ' ' +
+    'The input is a JSON array of lyric lines in order. Return only a JSON array of strings with exactly ' + texts.length + ' items, one translation per input line, in the same order. ' +
+    'Never merge, split, skip or add lines. Use the surrounding lines for context, keep names and repeated phrases consistent, and do not add notes or explanations.';
+  const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+  const temperature = tone === 'poetic' ? 0.8 : tone === 'literal' ? 0.2 : 0.5;
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: 'user', parts: [{ text: JSON.stringify(texts) }] }],
+    generationConfig: { temperature, responseMimeType: 'application/json' },
+    safetySettings: ['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT'].map(category => ({ category, threshold: 'BLOCK_NONE' }))
+  });
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await request(url, {
+        signal,
+        timeout: 60000,
+        as: 'json',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': opts.geminiKey },
+        body
+      });
+      const parts = res && res.candidates && res.candidates[0] && res.candidates[0].content && res.candidates[0].content.parts;
+      if (!parts) throw new Error('The model returned no text');
+      const lines = parseLines(parts.map(p => p.text || '').join(''), texts.length);
+      if (lines) {
+        cache.set(key, lines);
+        return lines;
+      }
+      lastError = new Error('The model returned the wrong number of lines');
+    } catch (e) {
+      if (signal && signal.aborted) throw e;
+      lastError = e;
+      if (/HTTP (400|401|403|404|429)/.test(String(e.message))) break;
+    }
+  }
+  throw new Error(geminiReason(lastError));
 }
 
 function chunks(lines, indexes, limit) {
@@ -110,7 +224,7 @@ function chunks(lines, indexes, limit) {
   return out;
 }
 
-export async function translateLines(lines, sl, tl, signal, onItem) {
+export async function translateLines(lines, sl, tl, signal, onItem, opts = {}) {
   const out = new Array(lines.length).fill('');
   const indexes = [];
   lines.forEach((text, i) => {
@@ -120,19 +234,52 @@ export async function translateLines(lines, sl, tl, signal, onItem) {
     out[i] = value;
     if (onItem) onItem(i, value);
   };
+  const notice = message => {
+    if (opts.onNotice) opts.onNotice(message);
+  };
   if (!indexes.length) return out;
 
-  const failed = [];
-  for (const group of chunks(lines, indexes, 3600)) {
-    const part = await translateBlock(group.map(i => lines[i]), sl, tl, signal);
-    if (part) group.forEach((i, k) => emit(i, part[k]));
-    else failed.push(...group);
+  let mode = SERVICES.includes(opts.service) ? opts.service : 'auto';
+  if (mode === 'gemini' && !String(opts.geminiKey || '').trim()) {
+    notice('Add a Gemini API key in Options to use AI translation. Google Translate was used instead.');
+    mode = 'auto';
   }
+
+  const failed = [];
+  if (mode === 'mymemory') {
+    failed.push(...indexes);
+  } else {
+    for (const group of chunks(lines, indexes, mode === 'gemini' ? 6000 : 3600)) {
+      const texts = group.map(i => lines[i]);
+      let part = null;
+      if (mode === 'gemini') {
+        try {
+          part = await geminiBlock(texts, sl, tl, opts, signal);
+        } catch (e) {
+          if (isAbort(e) || (signal && signal.aborted)) throw e;
+          notice('Gemini: ' + e.message + ' Google Translate was used instead.');
+          mode = 'auto';
+        }
+      }
+      if (!part) part = await translateBlock(texts, sl, tl, signal);
+      if (part) group.forEach((i, k) => emit(i, part[k]));
+      else failed.push(...group);
+    }
+  }
+
   if (failed.length) {
-    await pool(failed, 4, async i => {
-      if (signal && signal.aborted) return;
-      emit(i, await translateOne(lines[i], sl, tl, signal));
+    let quota = '';
+    const perLine = mode === 'gemini' ? 'auto' : mode;
+    await pool(failed, mode === 'mymemory' ? 3 : 4, async i => {
+      if ((signal && signal.aborted) || quota) return;
+      try {
+        emit(i, await translateOne(lines[i], sl, tl, signal, perLine, opts.mmEmail));
+      } catch (e) {
+        if (e instanceof QuotaError) quota = e.message;
+        else throw e;
+      }
     });
+    if (quota) notice(quota);
   }
   return out;
 }
