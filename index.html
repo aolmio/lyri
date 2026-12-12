@@ -297,7 +297,16 @@
       <label data-svc="mymemory auto" hidden>MyMemory email (optional)
         <input type="email" data-key="mmEmail" autocomplete="email" spellcheck="false" placeholder="Raises the daily limit">
       </label>
-      <label data-svc="openai" hidden>OpenAI-compatible API key
+      <label data-svc="openai" hidden>Provider
+        <select id="openaiPreset">
+          <option value="openai">OpenAI</option>
+          <option value="freemodel">FreeModel (freemodel.in)</option>
+          <option value="groq">Groq</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="custom">Custom</option>
+        </select>
+      </label>
+      <label data-svc="openai" hidden>API key
         <input type="password" data-key="openaiKey" autocomplete="off" spellcheck="false" placeholder="Your API key">
       </label>
       <label data-svc="openai" hidden>Base URL
