@@ -98,7 +98,7 @@
         <label class="pill"><input type="checkbox" data-key="showRom">Romanization</label>
         <label class="pill"><input type="checkbox" data-key="showTr">Translation</label>
         <select data-key="target" aria-label="Translate to"></select>
-        <select data-key="trTone" data-svc="gemini" hidden aria-label="Translation tone">
+        <select data-key="trTone" data-svc="gemini openai claude" hidden aria-label="Translation tone">
           <option value="natural">Natural</option>
           <option value="poetic">Poetic</option>
           <option value="casual">Casual</option>
@@ -268,9 +268,19 @@
           <option value="google">Google Translate</option>
           <option value="mymemory">MyMemory</option>
           <option value="gemini">Gemini AI (best for songs)</option>
+          <option value="openai">OpenAI-compatible AI (ChatGPT, Groq, OpenRouter…)</option>
+          <option value="claude">Claude AI</option>
         </select>
       </label>
-      <label data-svc="gemini" hidden>Translation tone
+      <label>Lines per request
+        <select data-key="batchSize">
+          <option value="6">Safest: 6 lines</option>
+          <option value="10">Balanced: 10 lines</option>
+          <option value="16">Faster: 16 lines</option>
+          <option value="24">Fastest: 24 lines</option>
+        </select>
+      </label>
+      <label data-svc="gemini openai claude" hidden>Translation tone
         <select data-key="trTone">
           <option value="natural">Natural</option>
           <option value="poetic">Poetic</option>
@@ -287,7 +297,22 @@
       <label data-svc="mymemory auto" hidden>MyMemory email (optional)
         <input type="email" data-key="mmEmail" autocomplete="email" spellcheck="false" placeholder="Raises the daily limit">
       </label>
-      <p class="muted" data-svc="gemini" hidden>Tone only applies to Gemini. The key stays on this device and is not synced. Free-tier requests may be used by Google to improve its products.</p>
+      <label data-svc="openai" hidden>OpenAI-compatible API key
+        <input type="password" data-key="openaiKey" autocomplete="off" spellcheck="false" placeholder="Your API key">
+      </label>
+      <label data-svc="openai" hidden>Base URL
+        <input type="text" data-key="openaiBase" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1">
+      </label>
+      <label data-svc="openai" hidden>Model
+        <input type="text" data-key="openaiModel" autocomplete="off" spellcheck="false" placeholder="gpt-4o-mini">
+      </label>
+      <label data-svc="claude" hidden>Claude API key
+        <input type="password" data-key="claudeKey" autocomplete="off" spellcheck="false" placeholder="Key from console.anthropic.com">
+      </label>
+      <label data-svc="claude" hidden>Claude model
+        <input type="text" data-key="claudeModel" autocomplete="off" spellcheck="false" placeholder="claude-haiku-4-5">
+      </label>
+      <p class="muted" data-svc="gemini openai claude" hidden>Tone only applies to AI services. Each request sends one small batch of lines, and translation stops at the last finished batch if a limit is hit, so you can press Continue later. Keys stay on this device and are not synced. Free tiers may let the provider use your requests to improve its products.</p>
       <label>Translate to
         <select data-key="target"></select>
       </label>
