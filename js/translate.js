@@ -27,23 +27,53 @@ export function isAI(service) {
   return AI_SERVICES.includes(service);
 }
 
-export function slotOf(target, service, tone) {
-  if (isAI(service)) return target + '|' + KIND[service] + '|' + tone;
+export function modelTag(service, o = {}) {
+  if (service === 'gemini') return String(o.geminiModel || 'gemini-flash-latest').trim();
+  if (service === 'claude') return String(o.claudeModel || 'claude-haiku-4-5').trim();
+  if (service === 'openai') {
+    const base = String(o.openaiBase || 'https://api.openai.com/v1').trim().replace(/\/+$/, '');
+    return base + '::' + String(o.openaiModel || 'gpt-4o-mini').trim();
+  }
+  return '';
+}
+
+export function slotOf(target, service, tone, model = '') {
+  if (isAI(service)) return target + '|' + KIND[service] + '|' + tone + (model ? '|' + model : '');
   return service === 'mymemory' ? target + '|mm' : target;
 }
 
+export function legacySlot(slot) {
+  const parts = String(slot).split('|');
+  return parts.length > 3 ? parts.slice(0, 3).join('|') : '';
+}
+
 export function parseSlot(slot) {
-  const [target, kind, tone] = String(slot).split('|');
+  const [target, kind, tone, ...rest] = String(slot).split('|');
   const service = AI_SERVICES.find(s => KIND[s] === kind);
-  if (service) return { target, service, tone: TONES[tone] ? tone : 'natural' };
-  if (kind === 'mm') return { target, service: 'mymemory', tone: null };
-  return { target, service: 'auto', tone: null };
+  if (service) return { target, service, tone: TONES[tone] ? tone : 'natural', model: rest.join('|') };
+  if (kind === 'mm') return { target, service: 'mymemory', tone: null, model: '' };
+  return { target, service: 'auto', tone: null, model: '' };
 }
 
 export function slotLabel(slot) {
   const p = parseSlot(slot);
   const lang = TARGETS[p.target] || p.target;
-  if (isAI(p.service)) return lang + ' · ' + LABEL[p.service] + ' · ' + p.tone[0].toUpperCase() + p.tone.slice(1);
+  if (isAI(p.service)) {
+    const tone = p.tone[0].toUpperCase() + p.tone.slice(1);
+    let name = LABEL[p.service];
+    if (p.model) {
+      const at = p.model.indexOf('::');
+      if (at < 0) name = p.model;
+      else {
+        let host = p.model.slice(0, at);
+        try {
+          host = new URL(host).hostname.replace(/^(api|www)\./, '');
+        } catch (e) {}
+        name = p.model.slice(at + 2) + ' (' + host + ')';
+      }
+    }
+    return lang + ' · ' + name + ' · ' + tone;
+  }
   if (p.service === 'mymemory') return lang + ' · MyMemory';
   return lang + ' · Google';
 }

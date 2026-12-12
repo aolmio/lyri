@@ -1,7 +1,7 @@
 import { settings } from './settings.js';
 import { SOURCES, urlItems, manualItem } from './sources.js';
 import { detectLang, lineScript, alreadyTarget, parseLrc, parsePlain, cleanLines } from './lyrics.js';
-import { translateLines, googleRoman, SOURCE_CODE, TARGETS, slotOf, parseSlot, slotLabel } from './translate.js';
+import { translateLines, googleRoman, SOURCE_CODE, TARGETS, slotOf, parseSlot, slotLabel, modelTag, legacySlot } from './translate.js';
 import { lockList } from './merge.js';
 import { thaiTone, koreanRoman, quickJapanese, japanese, pinyinChars } from './romanize.js';
 import { isAbort, pool, tick } from './net.js';
@@ -551,7 +551,13 @@ async function runRoman() {
 }
 
 function currentSlot() {
-  return slotOf(settings.get('target'), settings.get('trService'), settings.get('trTone'));
+  const service = settings.get('trService');
+  return slotOf(settings.get('target'), service, settings.get('trTone'), modelTag(service, {
+    geminiModel: settings.get('geminiModel'),
+    openaiBase: settings.get('openaiBase'),
+    openaiModel: settings.get('openaiModel'),
+    claudeModel: settings.get('claudeModel')
+  }));
 }
 
 function savedSlots(song) {
@@ -634,6 +640,15 @@ function useSlot(slot, show = true) {
   const p = parseSlot(slot);
   settings.set('trService', p.service);
   if (p.tone) settings.set('trTone', p.tone);
+  if (p.model) {
+    if (p.service === 'gemini') settings.set('geminiModel', p.model);
+    else if (p.service === 'claude') settings.set('claudeModel', p.model);
+    else {
+      const at = p.model.indexOf('::');
+      settings.set('openaiBase', p.model.slice(0, at));
+      settings.set('openaiModel', p.model.slice(at + 2));
+    }
+  }
   settings.set('target', p.target);
   if (show && !settings.get('showTr')) settings.set('showTr', true);
 }
@@ -661,6 +676,31 @@ function removeVersion() {
   }
   renderVersions();
   toast('Removed ' + slotLabel(slot));
+}
+
+function migrateLegacy(song, slot, texts) {
+  const old = legacySlot(slot);
+  if (!old || (song.tr && song.tr[slot])) return;
+  const hit = song.tr && song.tr[old];
+  const part = song.trPart && song.trPart[old];
+  if (!hit && !part) return;
+  const patch = {};
+  if (hit) {
+    song.tr = { ...song.tr, [slot]: hit };
+    delete song.tr[old];
+    song.trLocks = (lockList(song) || []).map(k => (k === old ? slot : k));
+    delete song.trLock;
+    patch.tr = song.tr;
+    patch.trLocks = song.trLocks;
+    trstore.remove(texts, old);
+  }
+  if (part && !hit) {
+    song.trPart = { ...song.trPart, [slot]: part };
+    delete song.trPart[old];
+    patch.trPart = song.trPart;
+  }
+  if (library.has(song.id)) library.update(song.id, patch);
+  renderVersions();
 }
 
 function saveProgress(song, slot, out) {
@@ -702,8 +742,9 @@ async function runTranslate(mode = 'auto') {
   }
   const service = settings.get('trService');
   const tone = settings.get('trTone');
-  const slot = slotOf(target, service, tone);
+  const slot = currentSlot();
   const texts = song.lines.map(l => l.text);
+  migrateLegacy(song, slot, texts);
   const fresh = mode === 'fresh';
   const show = (value, i) => {
     if (value && S.rows[i]) S.rows[i].t.textContent = value;
