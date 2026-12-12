@@ -162,6 +162,7 @@ function reasonOf(e, label) {
   if (code === 400) return label + ' rejected the request. Check your API key and model name.';
   if (code === 401 || code === 403) return label + ' did not accept the API key.';
   if (code === 404) return label + ' could not find that model. Check the model name in Options.';
+  if (code === 402) return label + ' has no credit or tokens left for now.';
   if (code === 429) return label + ' says the limit is reached. Try again later.';
   if (code >= 500) return label + ' is overloaded or down right now.';
   if (/timed out/i.test(msg)) return label + ' took too long to answer.';
@@ -297,7 +298,7 @@ async function aiBlock(service, texts, sl, tl, opts, signal) {
         if (isAbort(e) || (signal && signal.aborted)) throw e;
         if (!firstError) firstError = e;
         const code = Number((String(e.message).match(/HTTP (\d+)/) || [])[1]);
-        if (code === 400 || code === 401 || code === 403 || code === 429) throw new StopError(reasonOf(firstError, p.label));
+        if (code === 400 || code === 401 || code === 402 || code === 403 || code === 429) throw new StopError(reasonOf(firstError, p.label));
         if (code === 404) retry = false;
       }
     }

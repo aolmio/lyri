@@ -421,7 +421,18 @@ function applyView() {
   box.classList.toggle('show-ts', !!settings.get('timestamps'));
 }
 
+const OPENAI_PRESETS = {
+  openai: { base: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  freemodel: { base: 'https://freemodel.in/v1', model: 'deepseek-v4.1-flash-1017' },
+  groq: { base: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+  openrouter: { base: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini' }
+};
+
 function syncControls() {
+  const base = String(settings.get('openaiBase') || '').replace(/\/+$/, '');
+  const preset = Object.keys(OPENAI_PRESETS).find(k => OPENAI_PRESETS[k].base === base);
+  const presetSel = $('openaiPreset');
+  if (presetSel) presetSel.value = preset || 'custom';
   const svc = settings.get('trService');
   document.querySelectorAll('[data-svc]').forEach(el => {
     el.hidden = !el.dataset.svc.split(' ').includes(svc);
@@ -1343,6 +1354,12 @@ function init() {
   });
   $('trVersions').addEventListener('change', () => {
     if ($('trVersions').value) useSlot($('trVersions').value);
+  });
+  $('openaiPreset').addEventListener('change', () => {
+    const p = OPENAI_PRESETS[$('openaiPreset').value];
+    if (!p) return;
+    settings.set('openaiBase', p.base);
+    settings.set('openaiModel', p.model);
   });
   $('trLock').addEventListener('click', toggleLock);
   $('trRedo').addEventListener('click', () => {
