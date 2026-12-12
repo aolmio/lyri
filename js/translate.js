@@ -1,4 +1,4 @@
-import { request, pool, isAbort } from './net.js';
+import { request, pool, sleep, abortError, isAbort } from './net.js';
 import { alreadyTarget } from './lyrics.js';
 
 export const TARGETS = {
@@ -10,26 +10,8 @@ export const TARGETS = {
 
 export const SOURCE_CODE = { th: 'th', zh: 'zh-CN', ja: 'ja', ko: 'ko', my: 'my', en: 'en' };
 
-export function slotOf(target, service, tone) {
-  return service === 'gemini' ? target + '|ai|' + tone : service === 'mymemory' ? target + '|mm' : target;
-}
-
-export function parseSlot(slot) {
-  const [target, kind, tone] = String(slot).split('|');
-  if (kind === 'ai') return { target, service: 'gemini', tone: TONES[tone] ? tone : 'natural' };
-  if (kind === 'mm') return { target, service: 'mymemory', tone: null };
-  return { target, service: 'auto', tone: null };
-}
-
-export function slotLabel(slot) {
-  const p = parseSlot(slot);
-  const lang = TARGETS[p.target] || p.target;
-  if (p.service === 'gemini') return lang + ' · Gemini · ' + p.tone[0].toUpperCase() + p.tone.slice(1);
-  if (p.service === 'mymemory') return lang + ' · MyMemory';
-  return lang + ' · Google';
-}
-
-export const SERVICES = ['auto', 'google', 'mymemory', 'gemini'];
+export const AI_SERVICES = ['gemini', 'openai', 'claude'];
+export const SERVICES = ['auto', 'google', 'mymemory', ...AI_SERVICES];
 
 export const TONES = {
   natural: 'Natural and idiomatic, the way a native speaker would phrase it. Keep the meaning and the emotion, and smooth out awkward word-for-word phrasing.',
@@ -37,6 +19,34 @@ export const TONES = {
   casual: 'Casual and conversational, like everyday speech. Simple words and relaxed phrasing.',
   literal: 'Faithful and close to the original wording, line by line. Prefer accuracy over style.'
 };
+
+const KIND = { gemini: 'ai', openai: 'oa', claude: 'cl' };
+const LABEL = { gemini: 'Gemini', openai: 'OpenAI-compatible', claude: 'Claude' };
+
+export function isAI(service) {
+  return AI_SERVICES.includes(service);
+}
+
+export function slotOf(target, service, tone) {
+  if (isAI(service)) return target + '|' + KIND[service] + '|' + tone;
+  return service === 'mymemory' ? target + '|mm' : target;
+}
+
+export function parseSlot(slot) {
+  const [target, kind, tone] = String(slot).split('|');
+  const service = AI_SERVICES.find(s => KIND[s] === kind);
+  if (service) return { target, service, tone: TONES[tone] ? tone : 'natural' };
+  if (kind === 'mm') return { target, service: 'mymemory', tone: null };
+  return { target, service: 'auto', tone: null };
+}
+
+export function slotLabel(slot) {
+  const p = parseSlot(slot);
+  const lang = TARGETS[p.target] || p.target;
+  if (isAI(p.service)) return lang + ' · ' + LABEL[p.service] + ' · ' + p.tone[0].toUpperCase() + p.tone.slice(1);
+  if (p.service === 'mymemory') return lang + ' · MyMemory';
+  return lang + ' · Google';
+}
 
 const LANGUAGE_NAMES = {
   en: 'English',
@@ -52,26 +62,7 @@ const FORM = { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
 
 class QuotaError extends Error {}
 
-const GEMINI_FALLBACKS = ['gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
-
-function pause(ms, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal && signal.aborted) {
-      reject(new DOMException('Aborted', 'AbortError'));
-      return;
-    }
-    const timer = setTimeout(done, ms);
-    function done() {
-      if (signal) signal.removeEventListener('abort', stop);
-      resolve();
-    }
-    function stop() {
-      clearTimeout(timer);
-      reject(new DOMException('Aborted', 'AbortError'));
-    }
-    if (signal) signal.addEventListener('abort', stop, { once: true });
-  });
-}
+class StopError extends Error {}
 
 async function gtx(text, sl, tl, signal, rm) {
   const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + sl + '&tl=' + tl + '&dt=t' + (rm ? '&dt=rm' : '');
@@ -164,24 +155,34 @@ async function translateBlock(texts, sl, tl, signal) {
   return null;
 }
 
-function geminiReason(e) {
+
+function reasonOf(e, label) {
   const msg = String((e && e.message) || e);
-  const code = (msg.match(/HTTP (\d+)/) || [])[1];
-  if (code === '400') return 'The request was rejected. Check your API key and model name.';
-  if (code === '401' || code === '403') return 'The API key was not accepted.';
-  if (code === '404') return 'That model was not found. Check the model name in Options.';
-  if (code === '429') return 'The free quota is used up for now.';
-  if (code && Number(code) >= 500) return 'Google\'s AI servers are overloaded right now, even after retrying and trying backup models.';
-  return msg.replace(/\.$/, '') + '.';
+  const code = Number((msg.match(/HTTP (\d+)/) || [])[1]);
+  if (code === 400) return label + ' rejected the request. Check your API key and model name.';
+  if (code === 401 || code === 403) return label + ' did not accept the API key.';
+  if (code === 404) return label + ' could not find that model. Check the model name in Options.';
+  if (code === 429) return label + ' says the limit is reached. Try again later.';
+  if (code >= 500) return label + ' is overloaded or down right now.';
+  if (/timed out/i.test(msg)) return label + ' took too long to answer.';
+  return label + ': ' + msg.replace(/\.$/, '') + '.';
 }
 
 function parseLines(text, expected) {
-  let body = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-  let data;
+  const body = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  let data = null;
   try {
     data = JSON.parse(body);
   } catch (e) {
-    return null;
+    const a = body.indexOf('[');
+    const b = body.lastIndexOf(']');
+    if (a >= 0 && b > a) {
+      try {
+        data = JSON.parse(body.slice(a, b + 1));
+      } catch (e2) {
+        data = null;
+      }
+    }
   }
   if (data && !Array.isArray(data) && Array.isArray(data.lines)) data = data.lines;
   if (!Array.isArray(data) || data.length !== expected) return null;
@@ -189,10 +190,85 @@ function parseLines(text, expected) {
   return out.every(Boolean) ? out : null;
 }
 
-async function geminiBlock(texts, sl, tl, opts, signal) {
+const GEMINI_FALLBACKS = ['gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+
+function provider(service, opts) {
+  if (service === 'gemini') {
+    const model = String(opts.geminiModel || 'gemini-flash-latest').trim();
+    return {
+      label: 'Gemini',
+      key: String(opts.geminiKey || '').trim(),
+      keyHelp: 'Add a Gemini API key in Options.',
+      models: [model, ...GEMINI_FALLBACKS.filter(m => m !== model)],
+      build(name, system, user, temperature, key) {
+        return {
+          url: 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(name) + ':generateContent',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: {
+            systemInstruction: { parts: [{ text: system }] },
+            contents: [{ role: 'user', parts: [{ text: user }] }],
+            generationConfig: { temperature, responseMimeType: 'application/json' },
+            safetySettings: ['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT'].map(category => ({ category, threshold: 'BLOCK_NONE' }))
+          }
+        };
+      },
+      read(res) {
+        const parts = res && res.candidates && res.candidates[0] && res.candidates[0].content && res.candidates[0].content.parts;
+        return parts ? parts.map(p => p.text || '').join('') : '';
+      }
+    };
+  }
+  if (service === 'openai') {
+    const base = String(opts.openaiBase || 'https://api.openai.com/v1').trim().replace(/\/+$/, '');
+    const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(base);
+    return {
+      label: 'The AI service',
+      key: String(opts.openaiKey || '').trim() || (local ? 'none' : ''),
+      keyHelp: 'Add your API key in Options.',
+      models: [String(opts.openaiModel || 'gpt-4o-mini').trim()],
+      build(name, system, user, temperature, key) {
+        const headers = { 'Content-Type': 'application/json' };
+        if (key && key !== 'none') headers.Authorization = 'Bearer ' + key;
+        return {
+          url: base + '/chat/completions',
+          headers,
+          body: { model: name, temperature, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }
+        };
+      },
+      read(res) {
+        const msg = res && res.choices && res.choices[0] && res.choices[0].message;
+        return msg && typeof msg.content === 'string' ? msg.content : '';
+      }
+    };
+  }
+  return {
+    label: 'Claude',
+    key: String(opts.claudeKey || '').trim(),
+    keyHelp: 'Add your Claude API key in Options.',
+    models: [String(opts.claudeModel || 'claude-haiku-4-5').trim()],
+    build(name, system, user, temperature, key) {
+      return {
+        url: 'https://api.anthropic.com/v1/messages',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': key,
+          'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true'
+        },
+        body: { model: name, max_tokens: 4096, temperature: Math.min(temperature, 1), system, messages: [{ role: 'user', content: user }] }
+      };
+    },
+    read(res) {
+      return res && Array.isArray(res.content) ? res.content.filter(p => p.type === 'text').map(p => p.text).join('') : '';
+    }
+  };
+}
+
+async function aiBlock(service, texts, sl, tl, opts, signal) {
+  const p = provider(service, opts);
+  if (!p.key) throw new StopError(p.keyHelp);
   const tone = TONES[opts.tone] ? opts.tone : 'natural';
-  const model = String(opts.geminiModel || 'gemini-flash-latest').trim();
-  const key = ['gem', model, tone, sl, tl, texts.join('\n')].join('|');
+  const key = ['ai', service, p.models[0], tone, sl, tl, texts.join('\n')].join('|');
   if (cache.has(key)) return cache.get(key);
   const from = sl && sl !== 'auto' ? LANGUAGE_NAMES[sl] || sl : 'the original language (detect it)';
   const system =
@@ -201,70 +277,49 @@ async function geminiBlock(texts, sl, tl, opts, signal) {
     'The input is a JSON array of lyric lines in order. Return only a JSON array of strings with exactly ' + texts.length + ' items, one translation per input line, in the same order. ' +
     'Never merge, split, skip or add lines. Use the surrounding lines for context, keep names and repeated phrases consistent, and do not add notes or explanations.';
   const temperature = tone === 'poetic' ? 0.8 : tone === 'literal' ? 0.2 : 0.5;
-  const body = JSON.stringify({
-    systemInstruction: { parts: [{ text: system }] },
-    contents: [{ role: 'user', parts: [{ text: JSON.stringify(texts) }] }],
-    generationConfig: { temperature, responseMimeType: 'application/json' },
-    safetySettings: ['HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT'].map(category => ({ category, threshold: 'BLOCK_NONE' }))
-  });
-  const models = [model, ...GEMINI_FALLBACKS.filter(m => m !== model)];
+  const user = JSON.stringify(texts);
+  const delays = opts.retryDelays || [1500, 4000];
   let firstError = null;
-  for (const name of models) {
-    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(name) + ':generateContent';
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (attempt) await pause((opts.retryDelays || [1500, 4000])[attempt - 1], signal);
+  for (const name of p.models) {
+    const req = p.build(name, system, user, temperature, p.key);
+    let retry = true;
+    for (let attempt = 0; attempt < 3 && retry; attempt++) {
+      if (attempt) await sleep(delays[attempt - 1], signal);
       try {
-        const res = await request(url, {
-          signal,
-          timeout: 60000,
-          as: 'json',
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': opts.geminiKey },
-          body
-        });
-        const parts = res && res.candidates && res.candidates[0] && res.candidates[0].content && res.candidates[0].content.parts;
-        if (!parts) throw new Error('The model returned no text');
-        const lines = parseLines(parts.map(p => p.text || '').join(''), texts.length);
+        const res = await request(req.url, { signal, timeout: 45000, as: 'json', method: 'POST', headers: req.headers, body: JSON.stringify(req.body) });
+        const lines = parseLines(p.read(res), texts.length);
         if (lines) {
           cache.set(key, lines);
           return lines;
         }
         throw new Error('The model returned the wrong number of lines');
       } catch (e) {
-        if (signal && signal.aborted) throw e;
+        if (isAbort(e) || (signal && signal.aborted)) throw e;
         if (!firstError) firstError = e;
         const code = Number((String(e.message).match(/HTTP (\d+)/) || [])[1]);
-        if (code === 401 || code === 403 || code === 400) throw new Error(geminiReason(firstError));
-        if (code === 404 || code === 429) break;
+        if (code === 400 || code === 401 || code === 403 || code === 429) throw new StopError(reasonOf(firstError, p.label));
+        if (code === 404) retry = false;
       }
     }
   }
-  throw new Error(geminiReason(firstError));
+  throw new StopError(reasonOf(firstError, p.label));
 }
 
-function chunks(lines, indexes, limit) {
-  const stanzas = [];
-  let current = [];
-  for (const i of indexes) {
-    const broke = current.length && (!lines[i - 1] || i - current[current.length - 1] > 1 || current.length >= 16);
-    if (broke) {
-      stanzas.push(current);
-      current = [];
-    }
-    current.push(i);
-  }
-  if (current.length) stanzas.push(current);
+function batches(lines, indexes, maxLines, maxChars) {
   const out = [];
   let group = [];
   let size = 0;
-  for (const st of stanzas) {
-    const len = st.reduce((n, i) => n + lines[i].length + 1, 0);
-    if (group.length && size + len > limit) {
+  for (const i of indexes) {
+    const len = lines[i].length + 1;
+    const gap = group.length && (i - group[group.length - 1] > 1 || !lines[i - 1]);
+    const full = group.length >= maxLines || (group.length && size + len > maxChars);
+    const softCut = gap && group.length >= Math.ceil(maxLines / 2);
+    if (full || softCut) {
       out.push(group);
       group = [];
       size = 0;
     }
-    group = group.concat(st);
+    group.push(i);
     size += len;
   }
   if (group.length) out.push(group);
@@ -272,62 +327,59 @@ function chunks(lines, indexes, limit) {
 }
 
 export async function translateLines(lines, sl, tl, signal, onItem, opts = {}) {
-  const out = new Array(lines.length).fill('');
+  const resume = Array.isArray(opts.resume) && opts.resume.length === lines.length ? opts.resume : null;
+  const out = lines.map((_, i) => (resume && resume[i]) || '');
   const indexes = [];
   lines.forEach((text, i) => {
-    if (text && !alreadyTarget(text, tl)) indexes.push(i);
+    if (text && !out[i] && !alreadyTarget(text, tl)) indexes.push(i);
   });
+  out.stopped = '';
+  if (!indexes.length) return out;
+  if (opts.fresh) cache.clear();
   const emit = (i, value) => {
     out[i] = value;
     if (onItem) onItem(i, value);
   };
-  const notice = message => {
-    if (opts.onNotice) opts.onNotice(message);
-  };
-  if (!indexes.length) return out;
-  if (opts.fresh) cache.clear();
-
-  let mode = SERVICES.includes(opts.service) ? opts.service : 'auto';
-  if (mode === 'gemini' && !String(opts.geminiKey || '').trim()) {
-    notice('Add a Gemini API key in Options to use AI translation. Google Translate was used instead.');
-    mode = 'auto';
-  }
-
-  const failed = [];
-  if (mode === 'mymemory') {
-    failed.push(...indexes);
-  } else {
-    for (const group of chunks(lines, indexes, mode === 'gemini' ? 6000 : 3600)) {
-      const texts = group.map(i => lines[i]);
+  const mode = SERVICES.includes(opts.service) ? opts.service : 'auto';
+  const size = Math.max(3, Math.min(40, Number(opts.batchSize) || 10));
+  const maxChars = isAI(mode) ? 2500 : 1500;
+  for (const group of batches(lines, indexes, size, maxChars)) {
+    if (signal && signal.aborted) throw abortError();
+    const texts = group.map(i => lines[i]);
+    try {
       let part = null;
-      if (mode === 'gemini') {
-        try {
-          part = await geminiBlock(texts, sl, tl, opts, signal);
-        } catch (e) {
-          if (isAbort(e) || (signal && signal.aborted)) throw e;
-          notice('Gemini: ' + e.message + ' Google Translate was used instead.');
-          mode = 'auto';
-        }
+      if (isAI(mode)) part = await aiBlock(mode, texts, sl, tl, opts, signal);
+      else if (mode !== 'mymemory') part = await translateBlock(texts, sl, tl, signal);
+      if (part) {
+        group.forEach((i, k) => emit(i, part[k]));
+      } else {
+        const res = group.map(() => '');
+        let quota = '';
+        await pool(group.map((_, k) => k), 3, async k => {
+          if ((signal && signal.aborted) || quota) return;
+          try {
+            res[k] = await translateOne(lines[group[k]], sl, tl, signal, mode, opts.mmEmail);
+          } catch (e) {
+            if (e instanceof QuotaError) quota = e.message;
+            else throw e;
+          }
+        });
+        if (signal && signal.aborted) throw abortError();
+        group.forEach((i, k) => {
+          if (res[k]) emit(i, res[k]);
+        });
+        if (quota) throw new StopError(quota);
+        if (res.some(v => !v)) throw new StopError((mode === 'mymemory' ? 'MyMemory' : 'Google Translate') + ' did not answer for some lines.');
       }
-      if (!part) part = await translateBlock(texts, sl, tl, signal);
-      if (part) group.forEach((i, k) => emit(i, part[k]));
-      else failed.push(...group);
+    } catch (e) {
+      if (isAbort(e) || (signal && signal.aborted)) throw e;
+      if (e instanceof StopError) {
+        out.stopped = e.message;
+        break;
+      }
+      throw e;
     }
-  }
-
-  if (failed.length) {
-    let quota = '';
-    const perLine = mode === 'gemini' ? 'auto' : mode;
-    await pool(failed, mode === 'mymemory' ? 3 : 4, async i => {
-      if ((signal && signal.aborted) || quota) return;
-      try {
-        emit(i, await translateOne(lines[i], sl, tl, signal, perLine, opts.mmEmail));
-      } catch (e) {
-        if (e instanceof QuotaError) quota = e.message;
-        else throw e;
-      }
-    });
-    if (quota) notice(quota);
+    if (opts.onProgress) opts.onProgress(out);
   }
   return out;
 }

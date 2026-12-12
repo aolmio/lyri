@@ -39,19 +39,31 @@ function sameLines(a, b) {
   return true;
 }
 
+export function lockList(song) {
+  if (!song) return undefined;
+  if (Array.isArray(song.trLocks)) return song.trLocks;
+  if (song.trLock) return [song.trLock];
+  if (song.trLock === '') return [];
+  return undefined;
+}
+
 function pickSong(x, y) {
   const win = stamp(x) > stamp(y) ? x : y;
   const lose = win === x ? y : x;
   if (!sameLines(win, lose)) return win;
   const own = plain(win.tr) ? win.tr : {};
-  const lock = win.trLock !== undefined ? win.trLock : lose.trLock;
+  const wl = lockList(win);
+  const locks = wl !== undefined ? wl : lockList(lose);
   const tr = plain(lose.tr) ? { ...lose.tr } : {};
-  if (plain(win.trDel)) for (const k of Object.keys(win.trDel)) if (k !== lock) delete tr[k];
+  if (plain(win.trDel)) for (const k of Object.keys(win.trDel)) if (!(locks || []).includes(k)) delete tr[k];
   Object.assign(tr, own);
   const sameTr = Object.keys(tr).length === Object.keys(own).length;
-  if (sameTr && lock === win.trLock) return win;
+  if (sameTr && locks === wl) return win;
   const out = { ...win, tr };
-  if (lock !== undefined) out.trLock = lock;
+  if (locks !== undefined) {
+    out.trLocks = locks;
+    delete out.trLock;
+  }
   return out;
 }
 
@@ -78,7 +90,7 @@ export function mergeStates(a, b, now = Date.now()) {
 }
 
 export function signature(state) {
-  const songs = Object.keys(state.songs).sort().map(id => id + ':' + stamp(state.songs[id]) + ':' + Object.keys(state.songs[id].tr || {}).sort().join(',') + ':' + (state.songs[id].trLock || ''));
+  const songs = Object.keys(state.songs).sort().map(id => id + ':' + stamp(state.songs[id]) + ':' + Object.keys(state.songs[id].tr || {}).sort().join(',') + ':' + (lockList(state.songs[id]) || []).slice().sort().join('+'));
   const deleted = Object.keys(state.deleted).sort().map(id => id + ':' + state.deleted[id]);
   return songs.join('\n') + '\u0000' + deleted.join('\n') + '\u0000' + state.settings.at;
 }

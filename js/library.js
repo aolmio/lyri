@@ -1,3 +1,4 @@
+import { lockList } from './merge.js';
 const KEY = 'lyricsStudio.library';
 const DELETED_KEY = 'lyricsStudio.deleted';
 const listeners = new Set();
@@ -94,8 +95,9 @@ export function saveMany(songs) {
   const now = Date.now();
   songs.forEach((song, i) => {
     const old = map.get(song.id);
-    const keep = old && old.trLock && old.tr && old.tr[old.trLock] && sameText(old.lines, song.lines);
-    const extra = keep ? { tr: old.tr, trLock: old.trLock, trDel: old.trDel || {}, roman: old.roman || song.roman || null } : {};
+    const locks = ((old && lockList(old)) || []).filter(k => old.tr && old.tr[k]);
+    const keep = old && locks.length && sameText(old.lines, song.lines);
+    const extra = keep ? { tr: old.tr, trLocks: lockList(old), trDel: old.trDel || {}, trPart: old.trPart || {}, roman: old.roman || song.roman || null } : {};
     map.set(song.id, { ...song, ...extra, savedAt: now + i, updatedAt: now + i });
   });
   const ok = write([...map.values()]);

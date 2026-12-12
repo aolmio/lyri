@@ -2,6 +2,7 @@ import { settings } from './settings.js';
 import { SOURCES, urlItems, manualItem } from './sources.js';
 import { detectLang, lineScript, alreadyTarget, parseLrc, parsePlain, cleanLines } from './lyrics.js';
 import { translateLines, googleRoman, SOURCE_CODE, TARGETS, slotOf, parseSlot, slotLabel } from './translate.js';
+import { lockList } from './merge.js';
 import { thaiTone, koreanRoman, quickJapanese, japanese, pinyinChars } from './romanize.js';
 import { isAbort, pool, tick } from './net.js';
 import * as library from './library.js';
@@ -335,8 +336,8 @@ function setSong(song) {
   renderLyrics();
   applyView();
   runRoman();
-  const lock = lockedSlot(song);
-  if (lock && currentSlot() !== lock) useSlot(lock, false);
+  const locks = lockedSlots(song);
+  if (locks.length && !locks.includes(currentSlot())) useSlot(locks[0], false);
   runTranslate();
   renderSaved();
 }
@@ -380,15 +381,17 @@ function replaceLines(lines) {
   if (!S.song) return;
   S.song.lines = lines;
   S.song.tr = {};
-  S.song.trLock = '';
+  S.song.trLocks = [];
+  delete S.song.trLock;
   S.song.trDel = {};
+  S.song.trPart = {};
   S.song.roman = null;
   S.lang = effectiveLang();
   renderLyrics();
   applyView();
   runRoman();
   runTranslate();
-  if (library.has(S.song.id)) library.update(S.song.id, { lines, tr: {}, trLock: '', trDel: {}, roman: null });
+  if (library.has(S.song.id)) library.update(S.song.id, { lines, tr: {}, trLocks: [], trDel: {}, trPart: {}, roman: null });
 }
 
 function applyAppearance() {
@@ -544,48 +547,75 @@ function savedSlots(song) {
   return Object.keys((song && song.tr) || {}).filter(k => Array.isArray(song.tr[k]) && song.tr[k].length);
 }
 
-function lockedSlot(song) {
-  return song && song.trLock && song.tr && song.tr[song.trLock] ? song.trLock : '';
+function lockedSlots(song) {
+  const list = lockList(song) || [];
+  return song && song.tr ? list.filter(k => song.tr[k]) : [];
+}
+
+function isLocked(song, slot) {
+  return lockedSlots(song).includes(slot);
+}
+
+function hasLock(song) {
+  return lockedSlots(song).length > 0;
+}
+
+function partialOf(song, slot) {
+  const p = song && song.trPart && song.trPart[slot];
+  return Array.isArray(p) && p.some(Boolean) ? p : null;
+}
+
+function progressOf(out, texts, target) {
+  let done = 0;
+  let total = 0;
+  texts.forEach((t, i) => {
+    if (!t || alreadyTarget(t, target)) return;
+    total++;
+    if (out[i]) done++;
+  });
+  return { done, total };
 }
 
 function renderVersions() {
   const sel = $('trVersions');
   const slots = savedSlots(S.song);
   const has = slots.length > 0;
+  const now = currentSlot();
+  const part = partialOf(S.song, now);
+  const stopped = !!S.song && S.trStopped === now;
   sel.hidden = !has;
-  $('trRedo').hidden = !has;
   $('trRemove').hidden = !has;
   $('trLock').hidden = !has;
+  const redo = $('trRedo');
+  redo.hidden = !S.song || !(has || part || stopped);
+  redo.textContent = part ? 'Continue' : slots.includes(now) ? 'Redo' : stopped ? 'Retry' : 'Translate';
+  redo.title = part ? 'Translate the remaining lines' : slots.includes(now) ? 'Translate this version again and replace it' : 'Translate this version';
   if (!has) return;
-  const now = currentSlot();
   sel.textContent = '';
   if (!slots.includes(now)) sel.append(new Option('Saved translations (' + slots.length + ')', ''));
-  const lock = lockedSlot(S.song);
-  slots.forEach(k => sel.append(new Option((k === lock ? '🔒 ' : '') + slotLabel(k), k)));
-  const lockBtn = $('trLock');
-  const isLocked = !!lock && lock === now;
-  lockBtn.textContent = isLocked ? '🔒 Locked' : 'Lock';
-  lockBtn.classList.toggle('on', isLocked);
-  lockBtn.setAttribute('aria-pressed', String(isLocked));
-  lockBtn.title = isLocked ? 'Locked as your final choice. Click to unlock.' : lock ? 'Make this your locked final choice instead of ' + slotLabel(lock) : 'Lock this as your final choice so it is protected';
+  const locks = lockedSlots(S.song);
+  slots.forEach(k => sel.append(new Option((locks.includes(k) ? '🔒 ' : '') + slotLabel(k), k)));
   sel.value = slots.includes(now) ? now : '';
   $('trRemove').disabled = !slots.includes(now);
+  const lockBtn = $('trLock');
+  const on = locks.includes(now);
+  lockBtn.disabled = !slots.includes(now);
+  lockBtn.textContent = on ? '🔒 Locked' : 'Lock';
+  lockBtn.classList.toggle('on', on);
+  lockBtn.setAttribute('aria-pressed', String(on));
+  lockBtn.title = on ? 'Locked as a final choice. Click to unlock.' : 'Lock this version so it is protected from deletion';
 }
 
 function toggleLock() {
   const song = S.song;
   const slot = currentSlot();
   if (!song || !song.tr || !song.tr[slot]) return;
-  const cur = lockedSlot(song);
-  if (cur === slot) {
-    song.trLock = '';
-    toast('Unlocked');
-  } else {
-    if (cur && !confirm('Replace your locked translation (' + slotLabel(cur) + ') with this one?')) return;
-    song.trLock = slot;
-    toast(library.has(song.id) ? 'Locked as your final choice' : 'Locked. Save the song to keep the lock.');
-  }
-  if (library.has(song.id)) library.update(song.id, { trLock: song.trLock });
+  const cur = lockedSlots(song);
+  const on = cur.includes(slot);
+  song.trLocks = on ? cur.filter(k => k !== slot) : [...cur, slot];
+  delete song.trLock;
+  toast(on ? 'Unlocked' : library.has(song.id) ? 'Locked as a final choice' : 'Locked. Save the song to keep the lock.');
+  if (library.has(song.id)) library.update(song.id, { trLocks: song.trLocks });
   renderVersions();
 }
 
@@ -601,15 +631,17 @@ function removeVersion() {
   const song = S.song;
   const slot = currentSlot();
   if (!song || !song.tr || !song.tr[slot]) return;
-  const wasLocked = lockedSlot(song) === slot;
-  if (wasLocked && !confirm('This is your locked final translation (' + slotLabel(slot) + '). Remove it anyway? This cannot be undone.')) return;
+  const wasLocked = isLocked(song, slot);
+  if (wasLocked && !confirm('This is one of your locked final translations (' + slotLabel(slot) + '). Remove it anyway? This cannot be undone.')) return;
+  const locks = (lockList(song) || []).filter(k => k !== slot);
   const tr = { ...song.tr };
   delete tr[slot];
   song.tr = tr;
+  song.trLocks = locks;
+  delete song.trLock;
   song.trDel = { ...(song.trDel || {}), [slot]: Date.now() };
-  if (wasLocked) song.trLock = '';
   trstore.remove(song.lines.map(l => l.text), slot);
-  if (library.has(song.id)) library.update(song.id, { tr, trDel: song.trDel, trLock: song.trLock || '' });
+  if (library.has(song.id)) library.update(song.id, { tr, trDel: song.trDel, trLocks: locks });
   const next = savedSlots(song)[0];
   if (next) useSlot(next);
   else {
@@ -620,7 +652,21 @@ function removeVersion() {
   toast('Removed ' + slotLabel(slot));
 }
 
-async function runTranslate(fresh = false) {
+function saveProgress(song, slot, out) {
+  if (song.tr && song.tr[slot]) return;
+  song.trPart = { ...(song.trPart || {}), [slot]: [...out] };
+  if (library.has(song.id)) library.update(song.id, { trPart: song.trPart });
+  if (S.song === song) renderVersions();
+}
+
+function dropProgress(song, slot) {
+  if (!song.trPart || !(slot in song.trPart)) return {};
+  song.trPart = { ...song.trPart };
+  delete song.trPart[slot];
+  return { trPart: song.trPart };
+}
+
+async function runTranslate(mode = 'auto') {
   cancelTranslate();
   renderVersions();
   const song = S.song;
@@ -647,59 +693,100 @@ async function runTranslate(fresh = false) {
   const tone = settings.get('trTone');
   const slot = slotOf(target, service, tone);
   const texts = song.lines.map(l => l.text);
-  const own = !fresh && song.tr && song.tr[slot];
-  const cached = fresh ? null : own || trstore.get(texts, slot);
+  const fresh = mode === 'fresh';
+  const show = (value, i) => {
+    if (value && S.rows[i]) S.rows[i].t.textContent = value;
+  };
+  const old = song.tr && song.tr[slot];
+  const cached = fresh ? null : old || trstore.get(texts, slot);
   if (cached) {
-    if (!own) {
+    if (!old) {
       song.tr = { ...(song.tr || {}), [slot]: cached };
       if (library.has(song.id)) library.update(song.id, { tr: song.tr });
     }
-    cached.forEach((value, i) => {
-      if (S.rows[i]) S.rows[i].t.textContent = value;
-    });
+    cached.forEach(show);
+    refreshBusy();
+    return;
+  }
+  const part = fresh ? null : partialOf(song, slot);
+  if (part) part.forEach(show);
+  if (part && mode !== 'resume') {
+    const p = progressOf(part, texts, target);
+    setNote('tr', 'Translated ' + p.done + ' of ' + p.total + ' lines. Press Continue to translate the rest.');
     refreshBusy();
     return;
   }
   const ctl = new AbortController();
   S.trCtl = ctl;
+  S.trStopped = '';
   let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    ctl.abort();
-  }, TRANSLATE_LIMIT_MS);
+  let timer = 0;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timedOut = true;
+      ctl.abort();
+    }, TRANSLATE_LIMIT_MS);
+  };
+  arm();
   refreshBusy();
-  setNote('tr', 'Translating…');
-  const notices = [];
+  renderVersions();
+  setNote('tr', part ? 'Continuing…' : 'Translating…');
   try {
     const out = await translateLines(texts, sl, target, ctl.signal, (i, value) => {
-      if (!ctl.signal.aborted && S.song === song && S.rows[i]) S.rows[i].t.textContent = value;
+      if (!ctl.signal.aborted && S.song === song) show(value, i);
     }, {
       service,
       tone,
       geminiKey: settings.get('geminiKey'),
       geminiModel: settings.get('geminiModel'),
+      openaiKey: settings.get('openaiKey'),
+      openaiBase: settings.get('openaiBase'),
+      openaiModel: settings.get('openaiModel'),
+      claudeKey: settings.get('claudeKey'),
+      claudeModel: settings.get('claudeModel'),
       mmEmail: settings.get('mmEmail'),
+      batchSize: settings.get('batchSize'),
       fresh,
-      onNotice: m => notices.push(m)
+      resume: part,
+      onProgress: o => {
+        arm();
+        if (S.trCtl === ctl) saveProgress(song, slot, o);
+      }
     });
     if (S.trCtl !== ctl || S.song !== song) return;
-    const missing = out.some((v, i) => texts[i] && !v && !alreadyTarget(texts[i], target));
-    if (!missing && !notices.length) {
-      trstore.put(texts, slot, out);
-      song.tr = { ...(song.tr || {}), [slot]: out };
+    const p = progressOf(out, texts, target);
+    if (p.done === p.total && !out.stopped) {
+      const finished = [...out];
+      trstore.put(texts, slot, finished);
+      song.tr = { ...(song.tr || {}), [slot]: finished };
+      const patch = { tr: song.tr, ...dropProgress(song, slot) };
       if (song.trDel && slot in song.trDel) {
         song.trDel = { ...song.trDel };
         delete song.trDel[slot];
+        patch.trDel = song.trDel;
       }
-      if (library.has(song.id)) library.update(song.id, { tr: song.tr, trDel: song.trDel || {} });
-      renderVersions();
+      if (library.has(song.id)) library.update(song.id, patch);
+      setNote('tr', '');
+    } else {
+      S.trStopped = slot;
+      const why = out.stopped || 'Some lines could not be translated.';
+      if (old) {
+        old.forEach(show);
+        setNote('tr', why + ' Your previous translation was kept.', true);
+      } else {
+        saveProgress(song, slot, out);
+        setNote('tr', why + ' Translated ' + p.done + ' of ' + p.total + ' lines. Press ' + (p.done ? 'Continue' : 'Retry') + ' to try again.', true);
+      }
     }
-    const message = notices.join(' ') || (missing ? 'Some lines could not be translated.' : '');
-    setNote('tr', message, !!message);
+    renderVersions();
   } catch (e) {
     if (S.trCtl !== ctl) return;
-    if (timedOut) setNote('tr', 'Translation timed out. Lines shown so far are partial.', true);
-    else if (!isAbort(e)) setNote('tr', 'Translation failed: ' + e.message, true);
+    if (isAbort(e) && !timedOut) return;
+    S.trStopped = slot;
+    if (old) old.forEach(show);
+    setNote('tr', (timedOut ? 'Translation timed out.' : 'Translation failed: ' + e.message) + (old ? ' Your previous translation was kept.' : partialOf(song, slot) ? ' Press Continue to try again.' : ' Press Retry to try again.'), true);
+    renderVersions();
   } finally {
     clearTimeout(timer);
     if (S.trCtl === ctl) {
@@ -720,7 +807,7 @@ function updateSaveButton() {
 function toggleSave() {
   if (!S.song) return;
   if (library.has(S.song.id)) {
-    if (lockedSlot(library.get(S.song.id)) && !confirm('This song has a locked translation. Remove it from Saved and lose that translation?')) return;
+    if (hasLock(library.get(S.song.id)) && !confirm('This song has locked translations. Remove it from Saved and lose them?')) return;
     library.remove(S.song.id);
     toast('Removed from Saved');
   } else if (library.save({ ...S.song })) {
@@ -799,7 +886,7 @@ function saveEditor() {
   const artist = $('editArtist').value.trim();
   const source = $('editSource').value.trim() || rec.source || 'File';
   const linesChanged = lineSig(lines) !== lineSig(cleanLines(rec.lines.map(l => ({ ...l }))));
-  if (linesChanged && (lockedSlot(rec) || lockedSlot(current)) && !confirm('Changing the lyrics will erase this song\'s saved translations, including your locked final choice. Save the changes anyway?')) return;
+  if (linesChanged && (hasLock(rec) || hasLock(current)) && !confirm('Changing the lyrics will erase this song\'s saved translations, including your locked final choices. Save the changes anyway?')) return;
   const next = { ...rec, title, artist, source };
   const newId = rec.url ? rec.id : library.songId({ source, url: rec.url, title, artist, lines });
   next.id = newId;
@@ -817,7 +904,7 @@ function saveEditor() {
     updateSourceLink(current);
     if (linesChanged) replaceLines(lines);
   } else if (saved && linesChanged) {
-    library.update(newId, { lines, tr: {}, trLock: '', trDel: {}, roman: null });
+    library.update(newId, { lines, tr: {}, trLocks: [], trDel: {}, trPart: {}, roman: null });
   }
   updateSaveButton();
   renderSaved();
@@ -865,7 +952,7 @@ function renderSaved() {
     del.title = 'Delete saved song';
     del.setAttribute('aria-label', 'Delete ' + (rec.title || 'song'));
     del.addEventListener('click', () => {
-      if (lockedSlot(rec) && !confirm('"' + (rec.title || 'This song') + '" has a locked translation. Delete it anyway?')) return;
+      if (hasLock(rec) && !confirm('"' + (rec.title || 'This song') + '" has locked translations. Delete it anyway?')) return;
       library.remove(rec.id);
       updateSaveButton();
       renderSaved();
@@ -995,8 +1082,10 @@ function applyBackup(text) {
     }
     if (!r.tr || cur.lines.length !== r.lines.length) return;
     const merged = { ...r.tr, ...(cur.tr || {}) };
-    const adopt = !lockedSlot(cur) && r.trLock && merged[r.trLock] ? { trLock: r.trLock } : {};
-    if (Object.keys(merged).length > Object.keys(cur.tr || {}).length || adopt.trLock) {
+    const have = lockedSlots(cur);
+    const more = (lockList(r) || []).filter(k => merged[k] && !have.includes(k));
+    const adopt = more.length ? { trLocks: [...(lockList(cur) || []), ...more] } : {};
+    if (Object.keys(merged).length > Object.keys(cur.tr || {}).length || more.length) {
       library.update(cur.id, { tr: merged, ...adopt });
       filled++;
     }
@@ -1135,12 +1224,16 @@ function onSettingChange(key) {
     return;
   }
   if (key === 'target' || key === 'showTr' || key === 'trService' || key === 'trTone') runTranslate();
-  if (key === 'geminiKey' || key === 'geminiModel' || key === 'mmEmail') {
+  const KEYS = {
+    gemini: ['geminiKey', 'geminiModel'],
+    openai: ['openaiKey', 'openaiBase', 'openaiModel'],
+    claude: ['claudeKey', 'claudeModel'],
+    mymemory: ['mmEmail'],
+    auto: ['mmEmail']
+  };
+  if ((KEYS[settings.get('trService')] || []).includes(key)) {
     clearTimeout(S.trDebounce);
-    S.trDebounce = setTimeout(() => {
-      const svc = settings.get('trService');
-      if ((key === 'mmEmail' && svc === 'mymemory') || (key !== 'mmEmail' && svc === 'gemini')) runTranslate();
-    }, 900);
+    S.trDebounce = setTimeout(() => runTranslate(), 900);
   }
   if (key === 'showRom' || key === 'thaiMode') runRoman();
   if (key === 'langOverride' && S.song) {
@@ -1216,7 +1309,7 @@ function init() {
   }));
   $('savedFilter').addEventListener('input', renderSaved);
   $('clearSaved').addEventListener('click', () => {
-    const locks = library.list().filter(lockedSlot).length;
+    const locks = library.list().filter(hasLock).length;
     if (!confirm('Delete all saved songs?' + (locks ? '\n\n' + locks + (locks === 1 ? ' song has' : ' songs have') + ' a locked translation that will be lost.' : ''))) return;
     library.list().forEach(r => library.remove(r.id));
     updateSaveButton();
@@ -1253,9 +1346,14 @@ function init() {
   });
   $('trLock').addEventListener('click', toggleLock);
   $('trRedo').addEventListener('click', () => {
-    if (lockedSlot(S.song) === currentSlot() && !confirm('This is your locked final translation. Translate again and replace it?')) return;
+    const slot = currentSlot();
     if (!settings.get('showTr')) settings.set('showTr', true);
-    runTranslate(true);
+    if (partialOf(S.song, slot)) {
+      runTranslate('resume');
+      return;
+    }
+    if (isLocked(S.song, slot) && !confirm('This is one of your locked final translations. Translate again and replace it?')) return;
+    runTranslate('fresh');
   });
   $('trRemove').addEventListener('click', removeVersion);
   $('updateBtn').addEventListener('click', updateApp);

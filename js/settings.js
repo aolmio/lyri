@@ -1,6 +1,6 @@
 const KEY = 'lyricsStudio.settings';
 const AT_KEY = 'lyricsStudio.settingsAt';
-export const LOCAL_ONLY = ['cseKey', 'cseCx', 'proxy', 'geminiKey', 'mmEmail'];
+export const LOCAL_ONLY = ['cseKey', 'cseCx', 'proxy', 'geminiKey', 'mmEmail', 'openaiKey', 'openaiBase', 'openaiModel', 'claudeKey', 'claudeModel'];
 
 export const DEFAULTS = {
   theme: 'glass',
@@ -25,6 +25,12 @@ export const DEFAULTS = {
   geminiKey: '',
   geminiModel: 'gemini-flash-latest',
   mmEmail: '',
+  openaiKey: '',
+  openaiBase: 'https://api.openai.com/v1',
+  openaiModel: 'gpt-4o-mini',
+  claudeKey: '',
+  claudeModel: 'claude-haiku-4-5',
+  batchSize: '10',
   langOverride: 'auto',
   thaiMode: 'tone',
   cseKey: '',
