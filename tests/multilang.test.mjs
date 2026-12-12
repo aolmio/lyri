@@ -60,3 +60,19 @@ test('slot helpers round trip', () => {
   assert.equal(slotLabel('en|ai|poetic'), 'English · Gemini · Poetic');
   assert.equal(slotLabel('my|mm'), 'မြန်မာ (Burmese) · MyMemory');
 });
+
+test('lock survives sync and cannot be deleted by a stale removal', () => {
+  const a = { ...song({ en: ['1', '2'], my: ['3', '4'] }, 100), trLock: 'my' };
+  const b = { ...song({ en: ['1', '2'] }, 200), trDel: { my: 200 } };
+  for (const m of [mergeStates(state(a), state(b)), mergeStates(state(b), state(a))]) {
+    assert.ok(m.songs.s.tr.my);
+    assert.equal(m.songs.s.trLock, 'my');
+  }
+});
+
+test('explicit unlock wins over an older lock', () => {
+  const a = { ...song({ en: ['1', '2'] }, 100), trLock: 'en' };
+  const b = { ...song({ en: ['1', '2'] }, 200), trLock: '' };
+  assert.equal(mergeStates(state(a), state(b)).songs.s.trLock, '');
+  assert.equal(mergeStates(state(b), state(a)).songs.s.trLock, '');
+});

@@ -404,6 +404,7 @@ input[type="range"]:focus-visible { box-shadow: none; outline-offset: 5px; borde
 .pill:active { transform: scale(0.95); transition-duration: 0.08s; }
 
 .pill:has(input:checked) { background: var(--surface); color: var(--fg); border-color: var(--line-strong); }
+.pill.on { background: var(--surface); color: var(--fg); border-color: var(--line-strong); }
 .pill:has(input:checked)::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .pill input { position: absolute; opacity: 0; width: 0; height: 0; }
 .pill:has(input:focus-visible) { outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: 2px; box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 15%, transparent); }

@@ -85,10 +85,19 @@ export function save(song) {
   return ok;
 }
 
+function sameText(a, b) {
+  return a.length === b.length && a.every((l, i) => (l && l.text) === (b[i] && b[i].text));
+}
+
 export function saveMany(songs) {
   const map = new Map(read().map(s => [s.id, s]));
   const now = Date.now();
-  songs.forEach((song, i) => map.set(song.id, { ...song, savedAt: now + i, updatedAt: now + i }));
+  songs.forEach((song, i) => {
+    const old = map.get(song.id);
+    const keep = old && old.trLock && old.tr && old.tr[old.trLock] && sameText(old.lines, song.lines);
+    const extra = keep ? { tr: old.tr, trLock: old.trLock, trDel: old.trDel || {}, roman: old.roman || song.roman || null } : {};
+    map.set(song.id, { ...song, ...extra, savedAt: now + i, updatedAt: now + i });
+  });
   const ok = write([...map.values()]);
   if (ok) unmarkDeleted(songs.map(s => s.id));
   return ok;
