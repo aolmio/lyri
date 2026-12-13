@@ -104,6 +104,7 @@
           <option value="casual">Casual</option>
           <option value="literal">Literal</option>
         </select>
+        <button id="trPaste" type="button" class="pill" title="Add a translation you made or copied from somewhere else">Paste</button>
         <select id="trVersions" aria-label="Saved translations" hidden></select>
         <button id="trRedo" type="button" class="pill" title="Translate this version again and replace it" hidden>Redo</button>
         <button id="trLock" type="button" class="pill" aria-pressed="false" hidden>Lock</button>
@@ -205,6 +206,31 @@
   </form>
 </dialog>
 
+<dialog id="pasteTrDlg">
+  <form method="dialog" class="opts" id="pasteTrForm">
+    <header>
+      <h2>Paste a translation</h2>
+      <button value="close" class="icon" aria-label="Close">✕</button>
+    </header>
+    <fieldset>
+      <label>Language
+        <select id="pasteTrLang"></select>
+      </label>
+      <label>Where it is from
+        <input id="pasteTrName" type="text" autocomplete="off" maxlength="40" placeholder="For example ChatGPT, DeepL or My own">
+      </label>
+      <label>Translation (one line for each lyric line, in the same order)
+        <textarea id="pasteTrText" rows="12" spellcheck="false"></textarea>
+      </label>
+      <p id="pasteTrNote" class="muted small"></p>
+    </fieldset>
+    <footer>
+      <button value="close">Cancel</button>
+      <button type="button" id="pasteTrSave" class="primary" disabled>Save translation</button>
+    </footer>
+  </form>
+</dialog>
+
 <dialog id="optionsDlg">
   <form method="dialog" class="opts">
     <header>
@@ -270,6 +296,7 @@
           <option value="gemini">Gemini AI (best for songs)</option>
           <option value="openai">OpenAI-compatible AI (ChatGPT, Groq, OpenRouter…)</option>
           <option value="claude">Claude AI</option>
+          <option value="pasted">Pasted from elsewhere (no request)</option>
         </select>
       </label>
       <label>Lines per request
