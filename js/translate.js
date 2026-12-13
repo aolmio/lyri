@@ -13,6 +13,10 @@ export const SOURCE_CODE = { th: 'th', zh: 'zh-CN', ja: 'ja', ko: 'ko', my: 'my'
 export const AI_SERVICES = ['gemini', 'openai', 'claude'];
 export const SERVICES = ['auto', 'google', 'mymemory', ...AI_SERVICES];
 
+export function cleanName(name) {
+  return String(name || '').replace(/[|\r\n]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) || 'Pasted';
+}
+
 export const TONES = {
   natural: 'Natural and idiomatic, the way a native speaker would phrase it. Keep the meaning and the emotion, and smooth out awkward word-for-word phrasing.',
   poetic: 'Poetic and lyrical. Keep the imagery, metaphors and mood. Favour rhythm and flow where it does not change the meaning.',
@@ -38,17 +42,19 @@ export function modelTag(service, o = {}) {
 }
 
 export function slotOf(target, service, tone, model = '') {
+  if (service === 'pasted') return target + '|ext|' + cleanName(model);
   if (isAI(service)) return target + '|' + KIND[service] + '|' + tone + (model ? '|' + model : '');
   return service === 'mymemory' ? target + '|mm' : target;
 }
 
 export function legacySlot(slot) {
   const parts = String(slot).split('|');
-  return parts.length > 3 ? parts.slice(0, 3).join('|') : '';
+  return parts.length > 3 && parts[1] !== 'ext' ? parts.slice(0, 3).join('|') : '';
 }
 
 export function parseSlot(slot) {
   const [target, kind, tone, ...rest] = String(slot).split('|');
+  if (kind === 'ext') return { target, service: 'pasted', tone: null, model: [tone, ...rest].join('|') };
   const service = AI_SERVICES.find(s => KIND[s] === kind);
   if (service) return { target, service, tone: TONES[tone] ? tone : 'natural', model: rest.join('|') };
   if (kind === 'mm') return { target, service: 'mymemory', tone: null, model: '' };
@@ -58,6 +64,7 @@ export function parseSlot(slot) {
 export function slotLabel(slot) {
   const p = parseSlot(slot);
   const lang = TARGETS[p.target] || p.target;
+  if (p.service === 'pasted') return lang + ' · ' + p.model + ' (pasted)';
   if (isAI(p.service)) {
     const tone = p.tone[0].toUpperCase() + p.tone.slice(1);
     let name = LABEL[p.service];
@@ -413,4 +420,25 @@ export async function translateLines(lines, sl, tl, signal, onItem, opts = {}) {
     if (opts.onProgress) opts.onProgress(out);
   }
   return out;
+}
+
+export function alignPasted(raw, lines) {
+  const rows = String(raw || '').replace(/^\uFEFF/, '').replace(/\r/g, '').replace(/\s+$/, '').split('\n').map(r => r.trim());
+  const need = [];
+  lines.forEach((l, i) => {
+    if (l && l.text) need.push(i);
+  });
+  const filled = rows.filter(Boolean);
+  const info = { pasted: filled.length, rows: rows.length, total: lines.length, needed: need.length, out: null };
+  if (!filled.length) return info;
+  if (rows.length === lines.length && need.every(i => rows[i])) {
+    info.out = rows;
+  } else if (filled.length === need.length) {
+    const out = lines.map(() => '');
+    need.forEach((i, k) => {
+      out[i] = filled[k];
+    });
+    info.out = out;
+  }
+  return info;
 }

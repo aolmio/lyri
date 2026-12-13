@@ -25,6 +25,7 @@ export const DEFAULTS = {
   geminiKey: '',
   geminiModel: 'gemini-flash-latest',
   mmEmail: '',
+  trPasteName: '',
   openaiKey: '',
   openaiBase: 'https://api.openai.com/v1',
   openaiModel: 'gpt-4o-mini',

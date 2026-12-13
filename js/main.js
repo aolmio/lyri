@@ -1,7 +1,7 @@
 import { settings } from './settings.js';
 import { SOURCES, urlItems, manualItem } from './sources.js';
 import { detectLang, lineScript, alreadyTarget, parseLrc, parsePlain, cleanLines } from './lyrics.js';
-import { translateLines, googleRoman, SOURCE_CODE, TARGETS, slotOf, parseSlot, slotLabel, modelTag, legacySlot } from './translate.js';
+import { translateLines, googleRoman, SOURCE_CODE, TARGETS, slotOf, parseSlot, slotLabel, modelTag, legacySlot, alignPasted, cleanName } from './translate.js';
 import { lockList } from './merge.js';
 import { thaiTone, koreanRoman, quickJapanese, japanese, pinyinChars } from './romanize.js';
 import { isAbort, pool, tick } from './net.js';
@@ -14,7 +14,7 @@ import * as cloud from './cloud.js';
 
 const $ = id => document.getElementById(id);
 
-document.querySelectorAll('select[data-key="target"]').forEach(sel => {
+document.querySelectorAll('select[data-key="target"], #pasteTrLang').forEach(sel => {
   sel.textContent = '';
   Object.entries(TARGETS).forEach(([code, name]) => sel.append(new Option(name, code)));
 });
@@ -552,6 +552,7 @@ async function runRoman() {
 
 function currentSlot() {
   const service = settings.get('trService');
+  if (service === 'pasted') return slotOf(settings.get('target'), service, '', settings.get('trPasteName'));
   return slotOf(settings.get('target'), service, settings.get('trTone'), modelTag(service, {
     geminiModel: settings.get('geminiModel'),
     openaiBase: settings.get('openaiBase'),
@@ -593,6 +594,10 @@ function progressOf(out, texts, target) {
   return { done, total };
 }
 
+function pasted0() {
+  return parseSlot(currentSlot()).service === 'pasted';
+}
+
 function renderVersions() {
   const sel = $('trVersions');
   const slots = savedSlots(S.song);
@@ -604,9 +609,10 @@ function renderVersions() {
   $('trRemove').hidden = !has;
   $('trLock').hidden = !has;
   const redo = $('trRedo');
-  redo.hidden = !S.song || !(has || part || stopped);
-  redo.textContent = part ? 'Continue' : slots.includes(now) ? 'Redo' : stopped ? 'Retry' : 'Translate';
-  redo.title = part ? 'Translate the remaining lines' : slots.includes(now) ? 'Translate this version again and replace it' : 'Translate this version';
+  redo.hidden = !S.song || !(has || part || stopped) || (pasted0() && !slots.includes(now));
+  const pasted = parseSlot(now).service === 'pasted';
+  redo.textContent = pasted ? 'Edit' : part ? 'Continue' : slots.includes(now) ? 'Redo' : stopped ? 'Retry' : 'Translate';
+  redo.title = pasted ? 'Edit this pasted translation' : part ? 'Translate the remaining lines' : slots.includes(now) ? 'Translate this version again and replace it' : 'Translate this version';
   if (!has) return;
   sel.textContent = '';
   if (!slots.includes(now)) sel.append(new Option('Saved translations (' + slots.length + ')', ''));
@@ -638,9 +644,10 @@ function toggleLock() {
 
 function useSlot(slot, show = true) {
   const p = parseSlot(slot);
+  if (p.service === 'pasted') settings.set('trPasteName', p.model);
   settings.set('trService', p.service);
   if (p.tone) settings.set('trTone', p.tone);
-  if (p.model) {
+  if (p.model && p.service !== 'pasted') {
     if (p.service === 'gemini') settings.set('geminiModel', p.model);
     else if (p.service === 'claude') settings.set('claudeModel', p.model);
     else {
@@ -703,6 +710,67 @@ function migrateLegacy(song, slot, texts) {
   renderVersions();
 }
 
+let pasteEditing = '';
+
+function pasteState() {
+  const song = S.song;
+  const info = alignPasted($('pasteTrText').value, song ? song.lines : []);
+  const note = $('pasteTrNote');
+  const ok = !!info.out;
+  note.classList.toggle('error', !ok && info.pasted > 0);
+  if (!info.pasted) note.textContent = 'This song has ' + info.needed + ' lyric lines.';
+  else if (ok) note.textContent = 'Matches all ' + info.needed + ' lyric lines.';
+  else note.textContent = 'You pasted ' + info.pasted + ' lines but the song has ' + info.needed + ' lyric lines. Add or remove lines so they match.';
+  $('pasteTrSave').disabled = !ok;
+  return info;
+}
+
+function openPaste(slot) {
+  const song = S.song;
+  if (!song) return;
+  pasteEditing = slot || '';
+  const p = slot ? parseSlot(slot) : null;
+  $('pasteTrLang').value = p ? p.target : settings.get('target');
+  $('pasteTrLang').disabled = !!slot;
+  $('pasteTrName').value = p ? p.model : '';
+  $('pasteTrName').disabled = !!slot;
+  $('pasteTrText').value = slot && song.tr && song.tr[slot] ? song.tr[slot].join('\n') : '';
+  pasteState();
+  $('pasteTrDlg').showModal();
+}
+
+function savePaste() {
+  const song = S.song;
+  if (!song) return;
+  const info = pasteState();
+  if (!info.out) return;
+  const target = $('pasteTrLang').value;
+  const name = cleanName($('pasteTrName').value);
+  const slot = pasteEditing || slotOf(target, 'pasted', '', name);
+  if (song.tr && song.tr[slot]) {
+    const msg = isLocked(song, slot)
+      ? 'This replaces one of your locked final translations (' + slotLabel(slot) + '). Continue?'
+      : !pasteEditing ? 'You already have a translation named "' + name + '" for this language. Replace it?' : '';
+    if (msg && !confirm(msg)) return;
+  }
+  const texts = song.lines.map(l => l.text);
+  const out = info.out;
+  song.tr = { ...(song.tr || {}), [slot]: out };
+  const patch = { tr: song.tr, ...dropProgress(song, slot) };
+  if (song.trDel && slot in song.trDel) {
+    song.trDel = { ...song.trDel };
+    delete song.trDel[slot];
+    patch.trDel = song.trDel;
+  }
+  trstore.put(texts, slot, out);
+  if (library.has(song.id)) library.update(song.id, patch);
+  $('pasteTrDlg').close();
+  if (currentSlot() === slot) runTranslate();
+  else useSlot(slot);
+  renderVersions();
+  toast(library.has(song.id) ? 'Translation added' : 'Translation added. Save the song to keep it.');
+}
+
 function saveProgress(song, slot, out) {
   if (song.tr && song.tr[slot]) return;
   song.trPart = { ...(song.trPart || {}), [slot]: [...out] };
@@ -757,6 +825,11 @@ async function runTranslate(mode = 'auto') {
       if (library.has(song.id)) library.update(song.id, { tr: song.tr });
     }
     cached.forEach(show);
+    refreshBusy();
+    return;
+  }
+  if (service === 'pasted') {
+    setNote('tr', 'There is no pasted translation for this language yet. Use Paste to add one.');
     refreshBusy();
     return;
   }
@@ -1275,7 +1348,7 @@ function onSettingChange(key) {
     }
     return;
   }
-  if (key === 'target' || key === 'showTr' || key === 'trService' || key === 'trTone') runTranslate();
+  if (key === 'target' || key === 'showTr' || key === 'trService' || key === 'trTone' || key === 'trPasteName') runTranslate();
   const KEYS = {
     gemini: ['geminiKey', 'geminiModel'],
     openai: ['openaiKey', 'openaiBase', 'openaiModel'],
@@ -1403,8 +1476,15 @@ function init() {
     settings.set('openaiModel', p.model);
   });
   $('trLock').addEventListener('click', toggleLock);
+  $('trPaste').addEventListener('click', () => openPaste(''));
+  $('pasteTrText').addEventListener('input', pasteState);
+  $('pasteTrSave').addEventListener('click', savePaste);
   $('trRedo').addEventListener('click', () => {
     const slot = currentSlot();
+    if (parseSlot(slot).service === 'pasted') {
+      openPaste(slot);
+      return;
+    }
     if (!settings.get('showTr')) settings.set('showTr', true);
     if (partialOf(S.song, slot)) {
       runTranslate('resume');
